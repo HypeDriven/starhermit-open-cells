@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:04.714958+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:45:32.627629+00:00",
+    "coverArtUpdatedAt": "2026-12-01T20:33:15.295325+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:45:32.617586+00:00",
+      "deployedAt": "2026-12-01T20:33:15.283814+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Use four temporary holding cells to organize face-up cards and build suit foundations in FreeCell solitaire.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:45:32.865Z",
-  "sourceCommit": "70410464d9c6c44ef995924aae27ba7d164cb770",
-  "bytesReceived": 10581855,
-  "archiveSha256": "ee798bacd5113ae5cd4880cdf6a5381dfc4ea778470bc250ecdb9e4d2e818f96",
+  "publishedAt": "2026-12-01T20:33:15.493Z",
+  "sourceCommit": "b8b9814173e9f01cb028dc325848b6de2b2014fe",
+  "bytesReceived": 10581842,
+  "archiveSha256": "1812d416751874c75ddd2b279a1f961fb7b8838701fda633f725395f77f28b33",
   "indexSha256": "a1b2304eb9b28ed5ac9c0d85afacef05cb908585af42b3df9d224bfa1c636341",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 10581855,
+    "bytesReceived": 10581842,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
