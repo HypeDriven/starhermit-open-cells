@@ -17,9 +17,12 @@
 
   var VERSION = 1;
   var NUM_CELLS = 4;
+  var EIGHT_OFF_CELLS = 8;
   var NUM_SUITS = 4;
   var NUM_COLUMNS = 8;
+  var SEAHAVEN_COLUMNS = 10;
   var DECK_SIZE = 52;
+  var NUMBERED_DEAL_MAX = 32000;
 
   var SUIT_NAMES = ['spades', 'hearts', 'diamonds', 'clubs'];
   var SUIT_SYMBOLS = ['\u2660', '\u2665', '\u2666', '\u2663'];
@@ -59,7 +62,8 @@
   // ---------------------------------------------------------------- dealing
 
   // Standard deal: columns 0..3 receive 7 cards, columns 4..7 receive 6.
-  function deal(seed) {
+  function deal(seed, columns) {
+    columns = columns || NUM_COLUMNS;
     var rng = makeRng(seed);
     var deck = [];
     var i;
@@ -69,9 +73,69 @@
       var t = deck[i]; deck[i] = deck[j]; deck[j] = t;
     }
     var tableau = [];
-    for (i = 0; i < NUM_COLUMNS; i++) tableau.push([]);
-    for (i = 0; i < DECK_SIZE; i++) tableau[i % NUM_COLUMNS].push(deck[i]);
+    for (i = 0; i < columns; i++) tableau.push([]);
+    for (i = 0; i < DECK_SIZE; i++) tableau[i % columns].push(deck[i]);
     return tableau;
+  }
+
+  function cellCount(layout) { return layout === 'eight-off' ? EIGHT_OFF_CELLS : NUM_CELLS; }
+  function kingOnlyColumns(layout) { return layout === 'seahaven' || layout === 'eight-off'; }
+
+  function openingLayout(seed, layout) {
+    var cells = Array(cellCount(layout)).fill(null);
+    var tableau = deal(seed, layout === 'seahaven' ? SEAHAVEN_COLUMNS : NUM_COLUMNS);
+    if (layout === 'seahaven') {
+      cells[1] = tableau[0].pop();
+      cells[2] = tableau[1].pop();
+    } else if (layout === 'eight-off') {
+      for (var i = 0; i < 4; i++) cells[i] = tableau[i].pop();
+    }
+    return { tableau: tableau, cells: cells };
+  }
+
+  function practiceOpeningScore(seed, constraints) {
+    var layout = openingLayout(seed, constraints && constraints.layout);
+    var tableau = layout.tableau;
+    var build = constraints && constraints.build;
+    var tops = tableau.map(function (col) { return col[col.length - 1]; });
+    var score = 0;
+    tableau.forEach(function (col) {
+      col.forEach(function (card, index) {
+        var rank = rankOf(card);
+        // Reward accessible aces, twos, and threes, in foundation order.
+        if (rank <= 3) score += (4 - rank) * (NUM_COLUMNS - col.length + index);
+      });
+    });
+    tops.concat(layout.cells.filter(function (card) { return card !== null; })).forEach(function (card) {
+      // A movable top card can get out of the way without using a free cell.
+      if (tops.some(function (top) { return buildsOn(card, top, build); })) score += 3;
+    });
+    return score;
+  }
+
+  function practiceSeed(entropy, strength, catalog, constraints) {
+    var pick = entropy >>> 0;
+    var rng = makeRng(pick);
+    var start = catalog ? pick % catalog.length : 0;
+    var best = catalog ? catalog[start] : pick || 1;
+    if (strength !== 'easy' && strength !== 'hard') return best;
+    var bestScore = practiceOpeningScore(best, constraints);
+    var sampleSize = catalog ? Math.min(16, catalog.length) : 16;
+    for (var i = 1; i < sampleSize; i++) {
+      var candidate = catalog ? catalog[(start + i) % catalog.length] : Math.floor(rng() * 4294967296) || 1;
+      var score = practiceOpeningScore(candidate, constraints);
+      if (strength === 'easy' ? score > bestScore : score < bestScore) {
+        best = candidate;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  // Catalog v1. Keep this mapping stable so the same number always replays.
+  function numberedSeed(number) {
+    if (!Number.isInteger(number) || number < 1 || number > NUMBERED_DEAL_MAX) return null;
+    return 0x4f430000 + number;
   }
 
   // ---------------------------------------------------------------- state
@@ -79,22 +143,27 @@
   function createState(options) {
     options = options || {};
     var seed = (options.seed >>> 0) || 1;
-    var cells = [];
-    for (var i = 0; i < NUM_CELLS; i++) cells.push(null);
     var constraints = Object.assign({
       cellsAvailable: NUM_CELLS,
       moveLimit: null,      // integer or null
       timeLimitMs: null,    // integer or null (challenge target; exceeding ends attempt)
       noAuto: false         // disable auto-foundation assist
     }, options.constraints || {});
+    var layout = constraints.layout;
+    if (kingOnlyColumns(layout)) constraints.build = 'same-suit';
+    if (layout === 'eight-off') constraints.cellsAvailable = EIGHT_OFF_CELLS;
+    var opening = options.tableau
+      ? { tableau: cloneTableau(options.tableau), cells: Array(cellCount(layout)).fill(null) }
+      : openingLayout(seed, layout);
+    var variant = kingOnlyColumns(layout) ? layout : constraints.build === 'same-suit' ? 'bakers' : null;
     return {
       version: VERSION,
       dealId: options.dealId || ('deal-' + seed),
       seed: seed,
-      ruleset: options.ruleset || 'open-cells/1',
-      cells: cells,
+      ruleset: options.ruleset || (variant ? 'open-cells/' + variant + '/1' : 'open-cells/1'),
+      cells: opening.cells,
       foundations: [[], [], [], []],
-      tableau: options.tableau ? cloneTableau(options.tableau) : deal(seed),
+      tableau: opening.tableau,
       constraints: constraints,
       turn: 0,              // monotonically increasing tick — every command bumps it
       moves: 0,             // committed legal moves
@@ -140,15 +209,16 @@
   function validateStateShape(s) {
     var seen = new Set();
     var i, j, id;
-    if (!Array.isArray(s.cells) || s.cells.length !== NUM_CELLS) throw new Error('bad cells');
+    if (!Array.isArray(s.cells) || s.cells.length !== cellCount(s.constraints.layout)) throw new Error('bad cells');
     if (!Array.isArray(s.foundations) || s.foundations.length !== NUM_SUITS) throw new Error('bad foundations');
-    if (!Array.isArray(s.tableau) || s.tableau.length !== NUM_COLUMNS) throw new Error('bad tableau');
+    var columns = s.constraints.layout === 'seahaven' ? SEAHAVEN_COLUMNS : NUM_COLUMNS;
+    if (!Array.isArray(s.tableau) || s.tableau.length !== columns) throw new Error('bad tableau');
     function take(id) {
       if (!isValidCard(id)) throw new Error('bad card id: ' + id);
       if (seen.has(id)) throw new Error('duplicate card: ' + id);
       seen.add(id);
     }
-    for (i = 0; i < NUM_CELLS; i++) if (s.cells[i] !== null) take(s.cells[i]);
+    for (i = 0; i < s.cells.length; i++) if (s.cells[i] !== null) take(s.cells[i]);
     for (i = 0; i < NUM_SUITS; i++) {
       for (j = 0; j < s.foundations[i].length; j++) {
         id = s.foundations[i][j]; take(id);
@@ -156,7 +226,7 @@
         if (rankOf(id) !== j + 1) throw new Error('broken foundation order');
       }
     }
-    for (i = 0; i < NUM_COLUMNS; i++) for (j = 0; j < s.tableau[i].length; j++) take(s.tableau[i][j]);
+    for (i = 0; i < columns; i++) for (j = 0; j < s.tableau[i].length; j++) take(s.tableau[i][j]);
     if (seen.size !== DECK_SIZE) throw new Error('deck incomplete: ' + seen.size + '/52');
     if (!Number.isInteger(s.turn) || s.turn < 0) throw new Error('bad turn');
     if (!Number.isInteger(s.moves) || s.moves < 0) throw new Error('bad moves');
@@ -175,12 +245,18 @@
     return c.length ? c[c.length - 1] : null;
   }
 
-  // Length of the ordered (descending, alternating) run at the bottom of a column.
-  function orderedRunLength(col) {
+  function buildsOn(card, target, build) {
+    return rankOf(card) + 1 === rankOf(target) && (build === 'same-suit'
+      ? suitOf(card) === suitOf(target)
+      : colorOf(card) !== colorOf(target));
+  }
+
+  // Length of the movable descending run at the bottom of a column.
+  function orderedRunLength(col, build) {
     var n = 1;
     for (var i = col.length - 1; i > 0; i--) {
       var upper = col[i], lower = col[i - 1];
-      if (rankOf(upper) === rankOf(lower) - 1 && colorOf(upper) !== colorOf(lower)) n++;
+      if (buildsOn(upper, lower, build)) n++;
       else break;
     }
     return n;
@@ -188,13 +264,13 @@
 
   function freeCellCount(s) {
     var n = 0;
-    for (var i = 0; i < NUM_CELLS; i++) if (i < s.constraints.cellsAvailable && s.cells[i] === null) n++;
+    for (var i = 0; i < s.cells.length; i++) if (i < s.constraints.cellsAvailable && s.cells[i] === null) n++;
     return n;
   }
 
   function emptyColumnCount(s, excludeCol) {
     var n = 0;
-    for (var i = 0; i < NUM_COLUMNS; i++) {
+    for (var i = 0; i < s.tableau.length; i++) {
       if (i === excludeCol) continue;
       if (s.tableau[i].length === 0) n++;
     }
@@ -204,14 +280,15 @@
   // Maximum sequence length that may be moved as one action (supermove rule).
   function maxMovableSequence(s, destCol) {
     var cells = freeCellCount(s);
+    if (kingOnlyColumns(s.constraints.layout)) return cells + 1;
     var empties = emptyColumnCount(s, typeof destCol === 'number' ? destCol : -1);
     return (cells + 1) * Math.pow(2, empties);
   }
 
-  function isOrderedSequence(col, startIdx) {
+  function isOrderedSequence(col, startIdx, build) {
     for (var i = startIdx; i < col.length - 1; i++) {
       var a = col[i], b = col[i + 1];
-      if (!(rankOf(b) === rankOf(a) - 1 && colorOf(a) !== colorOf(b))) return false;
+      if (!buildsOn(b, a, build)) return false;
     }
     return true;
   }
@@ -219,9 +296,9 @@
   // May `card` be placed on tableau column `col`?
   function canPlaceOnTableau(s, card, col) {
     var target = s.tableau[col];
-    if (target.length === 0) return true; // any card/sequence may take an empty column
+    if (target.length === 0) return !kingOnlyColumns(s.constraints.layout) || rankOf(card) === 13;
     var top = target[target.length - 1];
-    return rankOf(card) === rankOf(top) - 1 && colorOf(card) !== colorOf(top);
+    return buildsOn(card, top, s.constraints.build);
   }
 
   function canPlaceOnFoundation(s, card) {
@@ -233,6 +310,8 @@
   // is already home, so it can never be needed as a tableau landing spot.
   function isSafeForFoundation(s, card) {
     if (!canPlaceOnFoundation(s, card)) return false;
+    // In Baker's Game, the only card that could land here is already home.
+    if (s.constraints.build === 'same-suit') return true;
     var r = rankOf(card);
     if (r <= 2) return true;
     var opp = colorOf(card) === 'red' ? [0, 3] : [1, 2];
@@ -256,23 +335,23 @@
     var c, i, card;
 
     // From cells.
-    for (i = 0; i < NUM_CELLS; i++) {
+    for (i = 0; i < s.cells.length; i++) {
       card = s.cells[i];
       if (card === null || i >= s.constraints.cellsAvailable) continue;
       var fromCell = loc('cell', i);
       if (canPlaceOnFoundation(s, card)) out.push({ kind: 'move', from: fromCell, to: loc('foundation', suitOf(card)), count: 1 });
-      for (c = 0; c < NUM_COLUMNS; c++) {
+      for (c = 0; c < s.tableau.length; c++) {
         if (canPlaceOnTableau(s, card, c) && s.tableau[c].length > 0) {
           out.push({ kind: 'move', from: fromCell, to: loc('tableau', c), count: 1 });
         }
       }
       // A cell card may also step out to an empty column.
       var e = firstEmptyColumn(s);
-      if (e >= 0) out.push({ kind: 'move', from: fromCell, to: loc('tableau', e), count: 1 });
+      if (e >= 0 && canPlaceOnTableau(s, card, e)) out.push({ kind: 'move', from: fromCell, to: loc('tableau', e), count: 1 });
     }
 
     // From tableau columns.
-    for (c = 0; c < NUM_COLUMNS; c++) {
+    for (c = 0; c < s.tableau.length; c++) {
       var col = s.tableau[c];
       if (col.length === 0) continue;
       var top = col[col.length - 1];
@@ -287,8 +366,8 @@
         out.push({ kind: 'move', from: fromCol, to: loc('foundation', suitOf(top)), count: 1 });
       }
       // Sequences to other columns.
-      var runLen = orderedRunLength(col);
-      for (var d = 0; d < NUM_COLUMNS; d++) {
+      var runLen = orderedRunLength(col, s.constraints.build);
+      for (var d = 0; d < s.tableau.length; d++) {
         if (d === c) continue;
         var dest = s.tableau[d];
         var cap = maxMovableSequence(s, d);
@@ -297,15 +376,14 @@
           // shuffles (moving the entire column unchanged) are omitted as non-actions.
           var maxN = Math.min(runLen, cap);
           for (var n = 1; n <= maxN; n++) {
-            if (n === col.length) continue; // no-op relocation of the whole column
+            if (n === col.length || !canPlaceOnTableau(s, col[col.length - n], d)) continue;
             out.push({ kind: 'move', from: fromCol, to: loc('tableau', d), count: n });
           }
         } else {
-          var destTop = dest[dest.length - 1];
           var maxN2 = Math.min(runLen, cap);
           for (var n2 = 1; n2 <= maxN2; n2++) {
             var moving = col[col.length - n2];
-            if (rankOf(moving) === rankOf(destTop) - 1 && colorOf(moving) !== colorOf(destTop)) {
+            if (canPlaceOnTableau(s, moving, d)) {
               out.push({ kind: 'move', from: fromCol, to: loc('tableau', d), count: n2 });
             }
           }
@@ -319,14 +397,14 @@
   }
 
   function firstFreeCell(s) {
-    for (var i = 0; i < Math.min(NUM_CELLS, s.constraints.cellsAvailable); i++) {
+    for (var i = 0; i < Math.min(s.cells.length, s.constraints.cellsAvailable); i++) {
       if (s.cells[i] === null) return i;
     }
     return -1;
   }
 
   function firstEmptyColumn(s) {
-    for (var i = 0; i < NUM_COLUMNS; i++) if (s.tableau[i].length === 0) return i;
+    for (var i = 0; i < s.tableau.length; i++) if (s.tableau[i].length === 0) return i;
     return -1;
   }
 
@@ -341,7 +419,7 @@
     while (changed && guard++ < DECK_SIZE + 1) {
       changed = false;
       var i, card;
-      for (i = 0; i < NUM_CELLS; i++) {
+      for (i = 0; i < work.cells.length; i++) {
         card = work.cells[i];
         if (card !== null && isSafeForFoundation(work, card)) {
           moves.push({ kind: 'move', from: loc('cell', i), to: loc('foundation', suitOf(card)), count: 1 });
@@ -350,7 +428,7 @@
           changed = true;
         }
       }
-      for (i = 0; i < NUM_COLUMNS; i++) {
+      for (i = 0; i < work.tableau.length; i++) {
         card = topOfColumn(work, i);
         if (card !== null && isSafeForFoundation(work, card)) {
           moves.push({ kind: 'move', from: loc('tableau', i), to: loc('foundation', suitOf(card)), count: 1 });
@@ -380,7 +458,7 @@
 
     if (to.zone === 'cell') {
       if (moving.length > 1) return fail('cell-single', 'A cell holds exactly one card.');
-      if (to.index < 0 || to.index >= NUM_CELLS || to.index >= s.constraints.cellsAvailable) {
+      if (to.index < 0 || to.index >= s.cells.length || to.index >= s.constraints.cellsAvailable) {
         return fail('cell-unavailable', 'That cell is not available in this deal.');
       }
       if (s.cells[to.index] !== null) return fail('cell-occupied', 'That cell is occupied.');
@@ -398,10 +476,12 @@
     }
 
     if (to.zone === 'tableau') {
-      if (to.index < 0 || to.index >= NUM_COLUMNS) return fail('bad-location', 'No such column.');
+      if (to.index < 0 || to.index >= s.tableau.length) return fail('bad-location', 'No such column.');
       if (from.zone === 'tableau' && from.index === to.index) return fail('same-location', 'That is the same column.');
-      if (moving.length > 1 && !isOrderedSequence(moving, 0)) {
-        return fail('sequence-broken', 'Only descending, alternating runs move together.');
+      var sameSuit = s.constraints.build === 'same-suit';
+      if (moving.length > 1 && !isOrderedSequence(moving, 0, s.constraints.build)) {
+        return sameSuit ? fail('sequence-broken', 'Columns build downward in the same suit.')
+          : fail('sequence-broken', 'Only descending, alternating runs move together.');
       }
       var dest = s.tableau[to.index];
       if (moving.length > 1) {
@@ -411,14 +491,15 @@
         }
       }
       if (dest.length === 0) {
+        if (!canPlaceOnTableau(s, head, to.index)) return fail('empty-column-king', 'Only a king can fill an empty column.');
         if (from.zone === 'tableau' && moving.length === s.tableau[from.index].length) {
           return fail('pointless-move', 'That just moves the whole column to an empty space.');
         }
         return ok();
       }
-      var top = dest[dest.length - 1];
-      if (!(rankOf(head) === rankOf(top) - 1 && colorOf(head) !== colorOf(top))) {
-        return fail('tableau-order', 'Columns build downward in alternating colors.');
+      if (!canPlaceOnTableau(s, head, to.index)) {
+        return sameSuit ? fail('tableau-order', 'Columns build downward in the same suit.')
+          : fail('tableau-order', 'Columns build downward in alternating colors.');
       }
       return ok();
     }
@@ -428,19 +509,20 @@
 
   function pickCards(s, from, count) {
     if (from.zone === 'cell') {
-      if (from.index < 0 || from.index >= NUM_CELLS) return fail('bad-location', 'No such cell.');
+      if (from.index < 0 || from.index >= s.cells.length) return fail('bad-location', 'No such cell.');
       if (s.cells[from.index] === null) return fail('empty-source', 'That cell is empty.');
       if (count !== 1) return fail('cell-single', 'A cell holds exactly one card.');
       return { ok: true, cards: [s.cells[from.index]] };
     }
     if (from.zone === 'tableau') {
-      if (from.index < 0 || from.index >= NUM_COLUMNS) return fail('bad-location', 'No such column.');
+      if (from.index < 0 || from.index >= s.tableau.length) return fail('bad-location', 'No such column.');
       var col = s.tableau[from.index];
       if (col.length === 0) return fail('empty-source', 'That column is empty.');
       if (count > col.length) return fail('bad-count', 'Not enough cards in that column.');
       return { ok: true, cards: col.slice(col.length - count) };
     }
     if (from.zone === 'foundation') {
+      if (kingOnlyColumns(s.constraints.layout)) return fail('foundation-locked', 'Cards on foundations can only return with Undo.');
       // Pulling back off a foundation is allowed in practice (undo-friendly ruleset).
       if (from.index < 0 || from.index >= NUM_SUITS) return fail('bad-location', 'No such foundation.');
       var f = s.foundations[from.index];
@@ -596,6 +678,7 @@
     NUM_SUITS: NUM_SUITS,
     NUM_COLUMNS: NUM_COLUMNS,
     DECK_SIZE: DECK_SIZE,
+    NUMBERED_DEAL_MAX: NUMBERED_DEAL_MAX,
     SUIT_NAMES: SUIT_NAMES,
     SUIT_SYMBOLS: SUIT_SYMBOLS,
     RANK_LABELS: RANK_LABELS,
@@ -607,6 +690,9 @@
     makeRng: makeRng,
     hashString: hashString,
     deal: deal,
+    practiceOpeningScore: practiceOpeningScore,
+    practiceSeed: practiceSeed,
+    numberedSeed: numberedSeed,
     createState: createState,
     cloneState: cloneState,
     serialize: serialize,

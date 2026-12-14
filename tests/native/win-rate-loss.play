@@ -1,0 +1,29 @@
+# viewport 1440x900
+until 600 Daily Deal
+frames 12
+click =Modes
+until 120 Choose a mode
+frames 12
+click =Open Practice
+until 120 Shuffle strength
+frames 12
+click =Deal: Strict
+until 300 =Concede
+frames 18
+click =Concede
+until 120 Concede this deal?
+frames 12
+click =Yes
+until 300 Deal conceded.
+expect 3 cells — Wins: 0/1 · 0%
+frames 16
+save win-rate-strict-conceded
+click =Leave
+until 300 Daily Deal
+frames 12
+click =Scores
+until 120 Win rate
+expect Standard — No results yet.
+expect 3 cells — Wins: 0/1 · 0%
+frames 18
+save win-rate-strict-scores

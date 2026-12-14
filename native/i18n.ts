@@ -81,7 +81,7 @@ function stringLocalesFor(tag: string): string[] {
   return out;
 }
 import * as ui from "starhermit:ui";
-import { Rules } from "./classic.ts";
+import { Rules, type DailyTask } from "./classic.ts";
 
 loadGameStrings("assets/l10n/strings");
 strings.defaultLocale = "en-US";
@@ -111,6 +111,15 @@ export function cardWords(id: number): string {
 export function fmtTime(ms: number): string {
   const s = Math.floor(ms / 1000), m = Math.floor(s / 60);
   return `${m}:${String(s % 60).padStart(2, "0")}`;
+}
+export function dailyTaskLabel(task: DailyTask): string {
+  switch (task.kind) {
+    case "move-par": return T("Win within {n} moves.", { n: task.par.moves }).replace(/[.。]$/, "");
+    case "clock": return T("Win within {time}.", { time: fmtTime(task.par.timeMs) }).replace(/[.。]$/, "");
+    case "two-cells": return T("{n} cells", { n: 2 });
+    case "no-collect": return T("No Collect");
+    case "no-undo": return T("No Undo");
+  }
 }
 /** ui.js fmtDuration. */
 export function fmtDuration(ms: number): string {

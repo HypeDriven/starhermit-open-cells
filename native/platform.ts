@@ -20,8 +20,8 @@ import type { JsonValue } from "starhermit:engine";
 import {
   inviteLink as fetchInviteLink, leaderboards, onPlayerChange, player, serverNow, serverTime, type Leaderboard,
 } from "starhermit:platform";
-import { saves, settings as store } from "starhermit:storage";
-import { Store, type BoardEntry, type Data, type Options, type SaveDoc } from "./classic.ts";
+import { saves, settings as store, storage } from "starhermit:storage";
+import { Store, type BoardEntry, type Constraints, type Data, type Options, type SaveDoc } from "./classic.ts";
 
 type Key = keyof Options;
 
@@ -77,15 +77,25 @@ function persist(opts: { replaceForeign?: boolean } = {}): void {
 }
 /** The progress document (live; change it, then persistSave()). */
 export function save(): SaveDoc { return data.save; }
+const winRateDeviceKey = "win-rate-device";
+let winRateDeviceFallback: string | undefined;
+export function recordFinishedDeal(constraints: Constraints, won: boolean): void {
+  let device = winRateDeviceFallback ??= `d-${Date.now().toString(36)}-${Math.floor(Math.random() * 2 ** 48).toString(36)}`;
+  try {
+    const saved = storage.getText(winRateDeviceKey);
+    if (saved && /^d-[a-z0-9]{1,32}-[a-z0-9]{1,32}$/.test(saved)) device = saved;
+    else storage.set(winRateDeviceKey, device);
+  } catch { /* keep session-local identity until storage is available */ }
+  Store.recordFinishedDeal(data.save, device, Store.rateRules(constraints), won);
+}
 /** platform.js persistSave: stamps and saves the progress. */
 export function persistSave(): void {
   data.save.updatedAt = new Date().toISOString();
   persist();
 }
-/** platform.js submitScore: a finished deal's entry on its local board. */
-export function submitScore(entry: BoardEntry): void {
+/** Updates the local board in the same save as the finished deal. */
+export function recordBoardEntry(entry: BoardEntry): void {
   data.boards = Store.addEntry(data.boards, entry);
-  persist();
 }
 /** A local board's entries, best first. */
 export function getBoard(name: string): BoardEntry[] { return (data.boards.boards[name] ?? []).slice(); }

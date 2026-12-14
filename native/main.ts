@@ -22,13 +22,14 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 // wall time), so a paused game, a hidden window and slow frames never move it
 // and play scripts replay exactly.
 import "./classic.ts";
-import { clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate, setTargetFps } from "starhermit:engine";
+import { clipboard, files, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate, setTargetFps } from "starhermit:engine";
 import { onAction, onPointerButton, onPointerMove, onTouch, vibrate, primaryPointer } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { onSessionEnded, requestSignIn } from "starhermit:platform";
+import { worker, type Worker } from "starhermit:script";
 import {
-  Content, Rules, Sess, type Achievement, type Challenge, type Config, type Daily, type Difficulty, type Lesson, type Loc,
-  type Score, type Session, type SessionEvent, type Stage,
+  Content, Rules, Sess, type Achievement, type Challenge, type Config, type Daily, type DailyTask, type Difficulty, type Lesson, type Loc,
+  type Action, type HistoryCommand, type Score, type Session, type SessionEvent, type Stage, type State,
 } from "./classic.ts";
 import * as audio from "./audio.ts";
 import { N, S, T, cardWords, fmtTime } from "./i18n.ts";
@@ -40,13 +41,17 @@ import { applyTokens, initStyles } from "./style.ts";
 
 export type ScreenName =
   | "title" | "modes" | "journey" | "stage-setup" | "learn" | "practice-setup" | "challenge-setup" | "daily-setup" | "chase-setup"
-  | "pause" | "settings" | "help" | "boards" | "results" | "confirm";
-export interface Screen { name: ScreenName; stage?: Stage; daily?: Daily; confirm?: "restart" | "concede" | "wipe" }
+  | "numbered-setup" | "daily-calendar" | "pause" | "settings" | "help" | "boards" | "results" | "confirm" | "solution";
+export interface Screen { name: ScreenName; stage?: Stage; daily?: Daily; dailyMonth?: string; confirm?: "restart" | "concede" | "wipe" }
 export interface Selection { loc: Loc; count: number; cardIds: number[] }
 export interface Results {
   status: string; reason: string | null; score: Score; moves: number; invalid: number; undos: number; elapsedMs: number;
   dealId: string; ranked: boolean; mode: string; stars: number; achievements: Achievement[]; nextLabel: string | null;
 }
+
+interface Solution { undo: number; commands: HistoryCommand[]; incomplete: boolean }
+interface SolutionPreview { state: State; commands: HistoryCommand[]; next: number; ticks: number }
+let solutionWorker: Worker | null = null;
 
 export const app = {
   phase: "title" as "title" | "active" | "paused" | "results",
@@ -66,6 +71,9 @@ export const app = {
   results: null as Results | null,
   lb: null as platform.Posted | "posting" | null,
   chaseSeed: "",
+  numberedInput: "1",
+  solution: null as { searching: boolean; result: Solution | null } | null,
+  preview: null as SolutionPreview | null,
 };
 const now = (): number => frame().time;
 export const fresh = (): boolean => frame().frame !== app.openedFrame;
@@ -76,9 +84,9 @@ export function announce(text: string, assertive = false): void {
 }
 let refusal: ui.Toast | null = null;
 /** The old #toast: a refusal above the playfield's bottom edge (the caller announces it); gone when a screen opens. */
-function toast(text: string): void {
+function toast(text: string, hint = false): void {
   refusal?.dismiss();
-  refusal = ui.toast!(text, { duration: 2.6, style: ["toast", "toast-text"], dismissible: false, announce: false, position: "bottom",
+  refusal = ui.toast!(text, { duration: hint ? 4.5 : 2.6, style: [hint ? "oc-toast" : "toast", "toast-text"], dismissible: false, announce: false, position: "bottom",
     offset: (frame().height - view.y - view.height) / ui.preferences().scale });
 }
 /** The old .oc-toast: an account notice at the window's bottom. */
@@ -106,12 +114,14 @@ export function openScreen(s: Screen): void {
 /** Closes the top screen; closing the pause screen resumes (ui.js onOverlayClosed). */
 export function closeTop(): void {
   const s = app.screens.pop();
+  if (s?.name === "solution") cancelSolution();
   app.openedFrame = frame().frame;
   ui.setFocus(null);
   if (s?.name === "pause" && app.phase === "paused") resumeGame();
   refreshActive();
 }
 export function closeAll(): void {
+  if (app.solution) cancelSolution();
   app.screens = [];
   app.openedFrame = frame().frame;
   ui.setFocus(null);
@@ -134,13 +144,14 @@ export function dailyInfo(): Daily { return Content.dailyInfo(platform.now()); }
 export const actions = {
   play(): void {
     if (platform.save().lastSnapshot) { resumeSnapshot(); return; }
-    startPractice(Content.PRACTICE_DIFFICULTIES[1]!);
+    startPractice(Content.PRACTICE_DIFFICULTIES[1]!, undefined, undefined, "alternating");
   },
   mode(id: string): void {
     if (id === "learn") openScreen({ name: "learn" });
     else if (id === "journey") openScreen({ name: "journey" });
     else if (id === "daily") openScreen({ name: "daily-setup", daily: dailyInfo() });
     else if (id === "practice") openScreen({ name: "practice-setup" });
+    else if (id === "numbered") openScreen({ name: "numbered-setup" });
     else if (id === "challenge") openScreen({ name: "challenge-setup" });
     else if (id === "chase") openScreen({ name: "chase-setup" });
   },
@@ -168,18 +179,56 @@ export function startLesson(ls: Lesson): void {
 let practiceSeq = 0;
 /** Practice deals a fresh seed (main.js Math.random): the device clock and a counter, hashed. */
 function freshSeed(): number { return Rules.hashString(`practice/${Date.now()}/${++practiceSeq}/${frame().frame}`) & 0x7fffffff; }
-export function startPractice(diff: Difficulty): void {
-  const seed = freshSeed();
+export function startPractice(diff: Difficulty, winnableOnly = platform.options.practiceWinnableOnly,
+  shuffle = platform.options.practiceShuffle, table = platform.options.practiceBuild): void {
+  const modePrefix = { alternating: "practice", "same-suit": "bakers", seahaven: "seahaven", "eight-off": "eight-off" }[table];
+  const constraints = { ...diff.constraints };
+  if (table !== "alternating") constraints.build = "same-suit";
+  if (table === "seahaven" || table === "eight-off") constraints.layout = table;
+  if (table === "eight-off") constraints.cellsAvailable = 8;
+  let catalog: number[] | undefined;
+  if (winnableOnly) {
+    try {
+      const data = files.readJson(`assets/${modePrefix}-winnable.json`);
+      if (!Array.isArray(data) || data.length < 2 || !data.every((n) =>
+        typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 0xffffffff)) {
+        throw new Error("Invalid Practice seed catalog");
+      }
+      const previous = app.config?.winnableOnly ? app.config.seed : null;
+      catalog = (data as number[]).filter((seed) => seed !== previous);
+    } catch {
+      notice(T("Winnable deals are unavailable."));
+      return;
+    }
+  }
+  const seed = Rules.practiceSeed(freshSeed(), shuffle, catalog, constraints);
   startSession({
-    mode: "practice", dealId: `practice-${seed}`, seed, constraints: diff.constraints, par: { moves: 130, timeMs: 420000 },
-    ranked: false, board: "practice-local",
+    mode: "practice", dealId: `${modePrefix}-${winnableOnly ? "winnable-" : ""}${seed}`, seed,
+    constraints, par: { moves: 130, timeMs: 420000 },
+    winnableOnly: winnableOnly ? true : undefined, practiceDifficulty: diff.id, practiceShuffle: shuffle,
+    ranked: false, board: `${modePrefix}-local`,
+  });
+}
+export function startNumbered(number: number): void {
+  const seed = Rules.numberedSeed(number);
+  if (seed == null) return;
+  startSession({
+    mode: "numbered", dealId: `#${number}`, dealNumber: number, seed,
+    constraints: Content.PRACTICE_DIFFICULTIES[1]!.constraints, par: { moves: 130, timeMs: 420000 }, ranked: false,
   });
 }
 export function startChallenge(ch: Challenge): void {
   startSession({ mode: "challenge", dealId: ch.id, seed: Content.challengeSeed(ch), constraints: ch.constraints, par: ch.par, ranked: true, board: "challenge", challenge: ch });
 }
 export function startDaily(d: Daily): void {
-  startSession({ mode: "daily", dealId: d.id, seed: d.seed, constraints: d.constraints, par: d.par, ranked: true, board: "daily" });
+  const today = dailyInfo().date;
+  if (d.date > today) return;
+  const ranked = d.date === today;
+  startSession({ mode: "daily", dealId: d.id, seed: d.seed, constraints: d.constraints, par: d.par, ranked, board: "daily" });
+}
+export function startDailyTask(task: DailyTask): void {
+  if (task.date > dailyInfo().date) return;
+  startSession({ mode: "daily-task", dealId: task.id, seed: task.seed, constraints: task.constraints, par: task.par, ranked: false, dailyTask: task });
 }
 export function startChase(seedStr: string): void {
   startSession({
@@ -193,6 +242,7 @@ export function rollSeed(): string { return `roll-${(freshSeed() % 1e9).toString
 function themeFor(cfg: Config | null): string { return cfg?.theme && cfg.theme !== "brass-slate" ? cfg.theme : platform.options.theme; }
 function attach(cfg: Config, session: Session): void {
   app.config = cfg;
+  if (cfg.mode === "numbered" && cfg.dealNumber != null) app.numberedInput = String(cfg.dealNumber);
   app.session = session;
   app.selection = null;
   app.hintAction = null;
@@ -224,6 +274,11 @@ export function objectiveText(): string {
   const base = T("Build all four foundations, ace to king.");
   if (!c) return base;
   const cons = c.constraints;
+  if (cons.noUndo) return `${base} ${T("No Undo")}`;
+  if (c.dailyTask?.kind === "no-collect") return `${base} ${T("No Collect")}`;
+  if (c.dailyTask?.kind === "two-cells") return `${base} ${T("Only two cells are open. Plan further ahead.")}`;
+  if (cons.layout) return `${base} ${T("Columns build downward in the same suit.")} ${T("Only a king can fill an empty column.")}`;
+  if (cons.build === "same-suit") return `${base} ${T("Columns build downward in the same suit.")}`;
   if (c.mode === "learn" && c.lesson) return `${T(c.lesson.title)}: ${c.lesson.steps[0] ? T(c.lesson.steps[0].text) : base}`;
   const time = cons.timeLimitMs ? fmtTime(cons.timeLimitMs) : null;
   if (cons.moveLimit && time) return `${base} ${T("Win within {n} moves and within {time}.", { n: cons.moveLimit, time })}`;
@@ -245,6 +300,8 @@ function resumeSnapshot(): void {
     });
     session.state = Rules.deserialize(snap.state);
     session.log = snap.log || [];
+    Sess.restoreHistory(session, snap.undoStack, snap.redoStack);
+    Sess.restoreHintHistory(session, snap.hintedPositions);
     app.cmdSeq = snap.cmdSeq || 0;
     attach(cfg, session);
     render.syncState(session.state, true);
@@ -252,14 +309,15 @@ function resumeSnapshot(): void {
   } catch {
     platform.save().lastSnapshot = null;
     platform.persistSave();
-    startPractice(Content.PRACTICE_DIFFICULTIES[1]!);
+    startPractice(Content.PRACTICE_DIFFICULTIES[1]!, undefined, undefined, "alternating");
   }
 }
 function saveSnapshot(): void {
   const s = app.session;
   if (!s || !app.config || app.phase === "results") return;
   platform.save().lastSnapshot = {
-    config: JSON.parse(JSON.stringify(app.config)) as Config, state: Rules.serialize(s.state), log: s.log, cmdSeq: app.cmdSeq,
+    config: JSON.parse(JSON.stringify(app.config)) as Config, state: Rules.serialize(s.state), log: s.log.slice(), cmdSeq: app.cmdSeq,
+    undoStack: s.undoStack.slice(), redoStack: s.redoStack.slice(), hintedPositions: s.hintedPositions.slice(),
     lessonStep: s.lesson ? s.lesson.stepIndex : 0,
   };
   platform.persistSave();
@@ -267,11 +325,13 @@ function saveSnapshot(): void {
 let snapshotAt = -10;
 function saveSnapshotThrottled(): void { if (now() - snapshotAt > 2) { snapshotAt = now(); saveSnapshot(); } }
 
-export function retryDeal(): void {
+export function retryDeal(restart = false): void {
   const cfg = app.config;
   if (!cfg) { showTitle(); return; }
-  if (cfg.mode === "practice") startPractice(Content.PRACTICE_DIFFICULTIES[1]!);
-  else startSession(cfg);
+  if (cfg.mode !== "practice" || (restart && (cfg.winnableOnly || cfg.practiceShuffle))) { startSession(cfg); return; }
+  const difficulty = Content.PRACTICE_DIFFICULTIES.find((entry) => entry.id === cfg.practiceDifficulty)
+    ?? Content.PRACTICE_DIFFICULTIES[1]!;
+  startPractice(difficulty, cfg.winnableOnly === true, cfg.practiceShuffle ?? "medium", cfg.constraints.layout ?? cfg.constraints.build ?? "alternating");
 }
 export function leaveToTitle(): void {
   app.session = null;
@@ -296,10 +356,27 @@ export function nextAfterResults(): void {
 let ticks = 0;
 let hidden = false;
 onFixedUpdate(() => {
+  if (app.preview) {
+    const preview = app.preview;
+    const framesPerMove = Math.max(3, Math.min(12, Math.floor(2400 / preview.commands.length)));
+    if (!hidden && preview.next < preview.commands.length && ++preview.ticks >= framesPerMove) {
+      preview.ticks = 0;
+      preview.state = Rules.applyCommand(preview.state, preview.commands[preview.next++]!);
+      render.syncState(preview.state, false);
+    }
+    return;
+  }
   if (app.phase !== "active" || hidden || !app.session || app.session.state.status !== "active") return;
   if (++ticks < 15) return;
   ticks = 0;
   Sess.execute(app.session, { type: "tick", elapsedMs: 250 });
+  if (platform.options.autoHint && playing() && !press) {
+    const tip = Sess.automaticHint(app.session, 250);
+    if (tip) {
+      showHint(app.session, tip.action, true);
+      saveSnapshotThrottled();
+    }
+  }
 });
 
 // ------------------------------------------------------------------ session events
@@ -313,7 +390,8 @@ function onSessionEvent(event: SessionEvent, session: Session): void {
     clearSelection();
     render.syncState(st, false);
     audio.setMusicIntensity(st.foundations.reduce((n, f) => n + f.length, 0) / 52);
-    saveSnapshotThrottled();
+    if (event.redone) { announce(T("Redo")); saveSnapshot(); }
+    else saveSnapshotThrottled();
   } else if (event.type === "invalid") {
     audio.play("invalid");
     render.playEvent("invalid");
@@ -324,6 +402,7 @@ function onSessionEvent(event: SessionEvent, session: Session): void {
     clearSelection();
     render.syncState(st, false);
     announce(T("Undone."));
+    saveSnapshot();
   } else if (event.type === "lesson-step") {
     audio.play("lesson-step");
     if (event.done) queueMicrotask(lessonComplete);
@@ -343,9 +422,13 @@ function onTerminal(): void {
   const save = platform.save();
   const score = Sess.score(session);
   const won = st.status === "won";
+  if (cfg.mode !== "learn") platform.recordFinishedDeal(st.constraints, won);
   save.totals.played += 1;
   st.foundations.forEach((f) => { save.totals.foundations += f.length; });
-  if (won) save.totals.wins += 1;
+  if (won) {
+    save.totals.wins += 1;
+    if (cfg.mode === "numbered" && cfg.dealNumber != null) save.numberedWins[cfg.dealNumber] = true;
+  }
   let stars = 0;
   if (cfg.mode === "journey" && won && cfg.journeyStage && cfg.par) {
     const stg = cfg.journeyStage;
@@ -360,17 +443,18 @@ function onTerminal(): void {
   }
   if (cfg.mode === "daily" && won) {
     const date = cfg.dealId.replace("daily-", "");
-    const already = save.dailies[date];
-    save.dailies[date] = { score: score.total, won: true, completedAt: new Date().toISOString() };
-    if (!already) {
-      const yesterday = new Date(platform.now().getTime() - 86400000).toISOString().slice(0, 10);
+    const previous = save.dailies[date];
+    if (!previous || score.total > previous.score) save.dailies[date] = { score: score.total, won: true, completedAt: new Date().toISOString() };
+    if (cfg.ranked && date > (save.dailyStreak.lastDate ?? "")) {
+      const yesterday = new Date(Date.parse(date) - 86400000).toISOString().slice(0, 10);
       save.dailyStreak.count = save.dailyStreak.lastDate === yesterday ? save.dailyStreak.count + 1 : 1;
       save.dailyStreak.lastDate = date;
     }
   }
+  if (cfg.dailyTask && won) save.dailyTasks[cfg.dailyTask.id] = true;
   // Local boards (ranked boards + the casual practice board).
-  if (won || cfg.ranked) {
-    platform.submitScore({
+  if (cfg.mode !== "numbered" && !cfg.dailyTask && (won || cfg.ranked)) {
+    platform.recordBoardEntry({
       board: cfg.board || "practice-local", dealId: cfg.dealId, seed: st.seed, ruleset: st.ruleset, contentVersion: Content.CONTENT_VERSION,
       score, assists: { undo: st.undos, hints: 0 }, durationMs: st.elapsedMs, moves: st.moves, invalid: st.invalid,
       sessionId: session.sessionId, at: new Date().toISOString(),
@@ -473,13 +557,14 @@ function movableSelection(loc: Loc, depth?: number): Selection | null {
     return id == null ? null : { loc, count: 1, cardIds: [id] };
   }
   if (loc.zone === "foundation") {
+    if (st.constraints.layout) return null;
     const f = st.foundations[loc.index]!;
     return f.length ? { loc, count: 1, cardIds: [f[f.length - 1]!] } : null;
   }
   const col = st.tableau[loc.index]!;
   if (!col.length) return null;
   let d = depth == null ? col.length - 1 : depth;
-  const runStart = col.length - Rules.orderedRunLength(col);
+  const runStart = col.length - Rules.orderedRunLength(col, st.constraints.build);
   if (d < runStart) d = col.length - 1; // buried card: grab the movable top
   return { loc, count: col.length - d, cardIds: col.slice(d) };
 }
@@ -543,7 +628,7 @@ function smartMove(sel: Selection): void {
   const id = sel.cardIds[sel.cardIds.length - 1]!;
   if (sel.count === 1 && Rules.canPlaceOnFoundation(st, id)) { attemptMove(sel.loc, { zone: "foundation", index: Rules.suitOf(id) }, 1); return; }
   if (sel.loc.zone === "tableau") {
-    for (let i = 0; i < Rules.NUM_CELLS; i++) {
+    for (let i = 0; i < st.cells.length; i++) {
       if (i < st.constraints.cellsAvailable && st.cells[i] === null) { attemptMove(sel.loc, { zone: "cell", index: i }, 1); return; }
     }
   }
@@ -562,22 +647,90 @@ export function pressLoc(loc: Loc, depth: number): void {
 }
 
 // ------------------------------------------------------------------ actions (HUD)
-export function doUndo(): void { if (playing()) Sess.execute(app.session!, { id: cmdId(), type: "undo" }); }
+export function doUndo(): void { if (playing() && !app.session!.state.constraints.noUndo) Sess.execute(app.session!, { id: cmdId(), type: "undo" }); }
+export function doRedo(): void {
+  if (playing() && app.session!.redoStack.length) Sess.execute(app.session!, { id: cmdId(), type: "redo" });
+}
 export function doHint(): void {
   if (!playing()) return;
-  const h = Sess.hint(app.session!);
-  if (!h) { announce(T("No moves available."), true); return; }
-  app.hintAction = h;
+  const s = app.session!;
+  Sess.rememberHint(s);
+  showHint(s, Sess.hint(s));
+}
+function showHint(session: Session, h: Action | null, automatic = false): void {
+  if (!h) {
+    const text = T("No moves available.");
+    announce(text, true);
+    if (automatic) toast(`${text} ${session.undoStack.length && !session.state.constraints.noUndo ? T("Undo") : T("Restart deal")}`, true);
+    return;
+  }
   audio.play("hint");
-  render.setLegalTargets([h.to]);
-  render.setSelection(h.from, []);
-  const st = app.session!.state;
-  const id = h.from.zone === "cell" ? st.cells[h.from.index] : h.from.zone === "foundation" ? null : Rules.topOfColumn(st, h.from.index);
+  if (!automatic || !app.selection) {
+    app.hintAction = h;
+    render.setLegalTargets([h.to]);
+    render.setSelection(h.from, []);
+  }
+  const st = session.state;
+  const col = h.from.zone === "tableau" ? st.tableau[h.from.index] : undefined;
+  const id = h.from.zone === "cell" ? st.cells[h.from.index] : col?.[col.length - h.count];
   const text = T("Hint: move {card} to {zone} {n}.", { card: id != null ? cardWords(id) : T("a card"), zone: T(ZONE_WORDS[h.to.zone] ?? h.to.zone), n: h.to.index + 1 });
   announce(text);
+  if (automatic) toast(text, true);
 }
-export function doAuto(): void { if (playing()) Sess.execute(app.session!, { id: cmdId(), type: "auto" }); }
+export function doAuto(): void { if (playing() && !app.session!.state.constraints.noAuto) Sess.execute(app.session!, { id: cmdId(), type: "auto" }); }
 export function doSettle(): void { render.settle(); }
+function cancelSolution(): void {
+  const job = solutionWorker;
+  solutionWorker = null;
+  app.solution = null;
+  void job?.terminate();
+}
+export function findSolution(): void {
+  const session = app.session;
+  if (!session || session.lesson || session.state.constraints.noUndo || app.phase !== "paused") return;
+  app.solution = { searching: true, result: null };
+  openScreen({ name: "solution" });
+  try {
+    const job = solutionWorker = worker("src/solution-worker.js", { type: "module", heapMiB: 48 });
+    const finish = (result: Solution | null): void => {
+      if (solutionWorker !== job || app.session !== session) return;
+      solutionWorker = null;
+      app.solution = { searching: false, result };
+      void job.terminate();
+    };
+    job.on("message", finish);
+    job.on("error", () => { if (job.state !== "not-responding") finish(null); });
+    job.on("stopped", () => finish(null));
+    job.post({ current: Rules.serialize(session.state), history: session.undoStack.map((entry) => entry.state).reverse() });
+  } catch {
+    cancelSolution();
+    app.solution = { searching: false, result: null };
+  }
+}
+export function watchSolution(): void {
+  const session = app.session, result = app.solution?.result;
+  if (!session || !result) return;
+  const snapshot = result.undo ? session.undoStack[session.undoStack.length - result.undo]?.state : undefined;
+  const state = snapshot ? Rules.deserialize(snapshot) : session.state;
+  closeAll();
+  app.cursor = null;
+  clearSelection();
+  app.preview = { state, commands: result.commands, next: 0, ticks: 0 };
+  render.syncState(state, true);
+}
+export function stopSolution(): void {
+  if (!app.preview || !app.session) return;
+  app.preview = null;
+  render.syncState(app.session.state, true);
+  openScreen({ name: "pause" });
+}
+export function rewindSolution(): void {
+  const result = app.solution?.result;
+  if (app.session && result?.undo && Sess.rewind(app.session, result.undo)) {
+    closeAll();
+    resumeGame();
+  }
+}
 export function doPause(): void {
   if (app.phase === "active" && app.session && !app.screens.length) {
     app.phase = "paused";
@@ -593,6 +746,7 @@ export function doPause(): void {
 export function resumeGame(): void {
   if (app.phase !== "paused") return;
   app.phase = "active";
+  resetHintIdle();
   audio.setSuspended(false);
 }
 /** Menu: pause during a deal, else the title (main.js #btn-menu). */
@@ -607,7 +761,7 @@ export function askConcede(): void {
   if (playing()) openScreen({ name: "confirm", confirm: "concede" });
 }
 export function confirmYes(kind: "restart" | "concede" | "wipe"): void {
-  if (kind === "restart") { closeAll(); app.phase = "active"; audio.setSuspended(false); retryDeal(); }
+  if (kind === "restart") { closeAll(); app.phase = "active"; audio.setSuspended(false); retryDeal(true); }
   else if (kind === "concede") { closeTop(); if (app.session && app.session.state.status === "active") Sess.execute(app.session, { id: cmdId(), type: "concede" }); }
   else { platform.wipe(); app.session = null; render.clearCards(); app.phase = "title"; showTitle(); }
 }
@@ -648,40 +802,53 @@ export function cursorWords(): string {
 function moveCursor(dir: "left" | "right" | "up" | "down"): void {
   const st = app.session!.state;
   const cells = st.constraints.cellsAvailable;
+  const columns = st.tableau.length;
+  const pad = (columns - Rules.NUM_COLUMNS) / 2;
+  const twoRows = st.constraints.layout === "eight-off";
   const c = app.cursor;
   if (!c || !cursorLocValid()) { const col = st.tableau[0]!; setCursor("tableau", 0, Math.max(0, col.length - 1)); return; }
   const top = (i: number): number => Math.max(0, st.tableau[i]!.length - 1);
   if (dir === "left" || dir === "right") {
     const d = dir === "right" ? 1 : -1;
-    if (c.zone === "tableau") { const i = (c.index + d + 8) % 8; setCursor("tableau", i, top(i)); return; }
+    if (c.zone === "tableau") { const i = (c.index + d + columns) % columns; setCursor("tableau", i, top(i)); return; }
     if (c.zone === "cell") {
-      if (d > 0) { if (c.index + 1 < cells) setCursor("cell", c.index + 1); else setCursor("foundation", 3); }
+      if (d > 0) { if (c.index + 1 < cells) setCursor("cell", c.index + 1); else if (!twoRows) setCursor("foundation", 3); }
       else if (c.index > 0) setCursor("cell", c.index - 1);
       return;
     }
     // Foundations sit right to left (index 0 at the right edge).
     if (d > 0) { if (c.index > 0) setCursor("foundation", c.index - 1); }
     else if (c.index < 3) setCursor("foundation", c.index + 1);
-    else setCursor("cell", Math.max(0, cells - 1));
+    else if (!twoRows) setCursor("cell", Math.max(0, cells - 1));
     return;
   }
   if (c.zone === "tableau") {
     const n = st.tableau[c.index]!.length;
     if (dir === "up" && c.depth === 0) {
-      if (c.index < 4) { if (c.index < cells) setCursor("cell", c.index); else setCursor("cell", Math.max(0, cells - 1)); }
-      else setCursor("foundation", 7 - c.index);
+      const slot = Math.max(0, Math.min(7, c.index - pad));
+      if (twoRows) setCursor("foundation", Math.max(0, Math.min(3, 5 - slot)));
+      else if (slot < 4) setCursor("cell", Math.min(slot, cells - 1));
+      else setCursor("foundation", 7 - slot);
     } else if (dir === "up") setCursor("tableau", c.index, c.depth - 1);
     else if (c.depth + 1 < n) setCursor("tableau", c.index, c.depth + 1);
     return;
   }
-  if (dir === "down") { const i = c.zone === "cell" ? c.index : 7 - c.index; setCursor("tableau", i, top(i)); }
+  if (twoRows) {
+    if (c.zone === "cell" && dir === "down") setCursor("foundation", Math.max(0, Math.min(3, 5 - c.index)));
+    else if (c.zone === "foundation" && dir === "up") setCursor("cell", 5 - c.index);
+    else if (c.zone === "foundation") setCursor("tableau", 5 - c.index, top(5 - c.index));
+    return;
+  }
+  if (dir === "down") { const i = pad + (c.zone === "cell" ? c.index : 7 - c.index); setCursor("tableau", i, top(i)); }
 }
 
 // ------------------------------------------------------------------ keys and pads (main.js keydown and gamepad)
 onAction((e) => {
   if (!e.pressed || ui.capturingKeys()) return;
   const a = e.action;
+  if (app.preview) { if (a === "cancel" || a === "pause") stopSolution(); return; }
   if (app.screens.length) return; // screens handle their own keys (Escape closes the top one)
+  resetHintIdle();
   if (a === "pause") { if (fresh()) doPause(); return; }
   if (a === "cancel") {
     if (!fresh()) return;
@@ -694,6 +861,7 @@ onAction((e) => {
   if (a === "restart") { askRestart(); return; }
   if (!playing()) return;
   if (a === "undo") doUndo();
+  else if (a === "redo") doRedo();
   else if (a === "hint") doHint();
   else if (a === "auto") doAuto();
   else if (a === "nav_left" || a === "nav_right" || a === "nav_up" || a === "nav_down") {
@@ -718,14 +886,17 @@ type PEvent = { kind: "down" | "move" | "up" | "cancel"; x: number; y: number; i
 const events: PEvent[] = [];
 let lastTouch = -1e9;
 let press: { x: number; y: number; t: number; id: number; cardId: number | null } | null = null;
+function resetHintIdle(): void { if (app.session) app.session.hintIdleMs = 0; }
 onTouch((e) => {
   lastTouch = now();
+  if (e.phase === "start" && playing()) resetHintIdle();
   if (e.control) return;
   const kind = e.phase === "start" ? "down" : e.phase === "end" ? "up" : e.phase === "move" ? "move" : "cancel";
   events.push({ kind, x: e.x, y: e.y, id: e.id });
 });
 onPointerButton((e) => {
   if (e.button !== 0 || now() - lastTouch < 0.6) return;
+  if (e.pressed && playing()) resetHintIdle();
   events.push({ kind: e.pressed ? "down" : "up", x: e.x, y: e.y, id: -1 });
 });
 onPointerMove((x, y) => { if (press && press.id === -1 && now() - lastTouch >= 0.6) events.push({ kind: "move", x, y, id: -1 }); });
@@ -734,7 +905,7 @@ function pointerInput(): void {
   const sc = frame().scale;
   for (const ev of events.splice(0)) {
     if (ev.kind === "down") {
-          press = null;
+      press = null;
       if (!playing() || !inView(ev.x, ev.y) || onHud(ev.x, ev.y)) continue;
       // Fast-forward: any press settles cosmetic animation into the exact end state.
       if (render.isAnimating()) render.settle();

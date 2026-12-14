@@ -13,8 +13,8 @@ cover=cover.jpg
 launch=index.html
 engine.api=1
 engine.entry=native/main.ts
-engine.version=1.55.0
-engine.minor=55
+engine.version=1.62.0
+engine.minor=62
 engine.pipelines=async
 engine.capabilities=platform,storage,clipboard
 engine.ray_tracing=auto
@@ -30,6 +30,7 @@ control.nav_up=ArrowUp | Board cursor up
 control.nav_down=ArrowDown | Board cursor down
 control.confirm=Enter+Space | Select or place
 control.undo=KeyZ | Undo
+control.redo=KeyY | Redo
 control.hint=KeyH | Hint
 control.auto=KeyA | Collect to foundations
 control.restart=KeyR | Restart deal
@@ -42,7 +43,7 @@ engine.group.restart=Deal
 
 # Gamepad defaults: the D-pad or left stick moves the board cursor, South
 # selects or places, East cancels, Start pauses, West undoes, North hints,
-# the right shoulder collects, Select restarts and the right stick resets
+# the right shoulder collects, the left shoulder redoes, Select restarts and the right stick resets
 # the camera.
 engine.gamepad.nav_left=DpadLeft+LeftStickLeft
 engine.gamepad.nav_right=DpadRight+LeftStickRight
@@ -52,6 +53,7 @@ engine.gamepad.confirm=South
 engine.gamepad.cancel=East
 engine.gamepad.pause=Start
 engine.gamepad.undo=West
+engine.gamepad.redo=LeftShoulder
 engine.gamepad.hint=North
 engine.gamepad.auto=RightShoulder
 engine.gamepad.restart=Select

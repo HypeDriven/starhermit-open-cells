@@ -1,0 +1,47 @@
+# viewport 390x844@3
+until 600 Daily Deal
+frames 12
+touch =Modes
+until 120 Choose a mode
+frames 12
+swipe 50% 81% 50% 35% 18
+frames 18
+save modes-scrolled
+touch =Open Practice
+until 120 Winnable only
+frames 10
+touch =Winnable only
+frames 20
+save winnable-enabled
+touch =Deal: Strict
+until 300 Empty cell 1
+frames 30
+save winnable-opening
+touch =Pause
+until 120 Winnable deal
+save winnable-paused
+touch =Restart deal
+until 300 Empty cell 1
+frames 30
+save winnable-restart-opening
+touch =Pause
+until 120 Winnable deal
+touch =Leave deal
+until 120 Modes
+frames 12
+touch =Modes
+until 120 Choose a mode
+frames 12
+swipe 50% 81% 50% 35% 18
+frames 18
+save modes-scrolled
+touch =Open Practice
+until 120 Winnable only
+frames 12
+save winnable-retained
+touch =Deal: Standard
+until 300 Empty cell 1
+frames 25
+touch =Pause
+until 120 Winnable deal
+save winnable-second-difficulty

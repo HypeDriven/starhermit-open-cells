@@ -1,0 +1,29 @@
+# A two-cell daily marks the blocked reserves. Ordinary deals keep all four clear.
+# viewport 390x844@2
+until 600 Daily Deal
+frames 12
+touch =Daily Deal
+until 180 Daily tasks
+frames 14
+touch =2 cells
+until 180 Only two cells are open.
+frames 24
+expect Empty cell 1
+expect Empty cell 2
+expect cell 3 — That cell is not available in this deal.
+expect cell 4 — That cell is not available in this deal.
+save two-cells-open
+touch =Pause
+until 120 Resume
+frames 12
+touch =Leave deal
+until 180 Daily Deal
+frames 12
+touch =Numbered Deals
+until 180 Next deal
+frames 12
+touch =Deal
+until 180 Empty cell 4
+expect Empty cell 3
+frames 24
+save four-cells-open

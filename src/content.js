@@ -184,7 +184,8 @@
   ];
 
   // ---------------------------------------------------------------- daily
-  // One immutable deal per UTC day. The seed derives only from the date string.
+  // The original daily seed stays immutable. The five tasks use separate,
+  // versioned pools of existing solvable layouts.
 
   function dailyInfo(date) {
     var d = date || new Date();
@@ -198,6 +199,24 @@
       par: { moves: 120, timeMs: 360000 },
       ruleset: 'open-cells/1'
     };
+  }
+
+  const DAILY_TASK_SEEDS = [2902618639, 2178822291, 97809155, 131217298, 2230140886, 3491655206];
+  const TWO_CELL_TASK_SEEDS = [3581388901, 1553039238, 1991602785, 2692697134];
+  function dailyTasks(day) {
+    const build = (kind, overrides) => {
+      const pool = kind === 'two-cells' ? TWO_CELL_TASK_SEEDS : DAILY_TASK_SEEDS;
+      const id = day.id + '-task-' + kind;
+      const seed = pool[R.hashString('open-cells/daily-tasks/1/' + day.date + '/' + kind) % pool.length];
+      return { ...day, id, seed, kind, constraints: { ...day.constraints, ...overrides } };
+    };
+    return [
+      build('move-par', { moveLimit: day.par.moves }),
+      build('clock', { timeLimitMs: day.par.timeMs }),
+      build('two-cells', { cellsAvailable: 2 }),
+      build('no-collect', { noAuto: true }),
+      build('no-undo', { noUndo: true }),
+    ];
   }
 
   function msUntilNextUtcDay(now) {
@@ -288,6 +307,7 @@
     THEMES: THEMES,
     ACHIEVEMENTS: ACHIEVEMENTS,
     dailyInfo: dailyInfo,
+    dailyTasks: dailyTasks,
     challengeSeed: challengeSeed,
     msUntilNextUtcDay: msUntilNextUtcDay,
     buildLessonTableau: buildLessonTableau,

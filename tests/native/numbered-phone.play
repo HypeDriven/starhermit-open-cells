@@ -1,0 +1,23 @@
+# Browse and open a numbered layout by touch, then restart the same deal.
+# viewport 390x844@3
+until 600 Daily Deal
+frames 10
+touch =Numbered Deals
+until 120 Next deal
+frames 10
+touch =Next deal
+frames 10
+save numbered-browser
+touch =Deal
+until 300 #2
+frames 30
+touch =Hint
+frames 20
+save numbered-hint
+touch =Pause
+until 120 Restart deal
+frames 10
+touch =Restart deal
+until 300 #2
+frames 30
+save numbered-restart

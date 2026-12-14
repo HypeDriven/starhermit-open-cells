@@ -1,0 +1,34 @@
+# Short proof from Numbered Deal #2, with no move applied to the live board.
+# viewport 390x844@3
+until 600 Daily Deal
+frames 12
+touch =Numbered Deals
+until 120 Next deal
+frames 12
+touch =Next deal
+frames 12
+touch =Deal
+until 300 #2
+frames 24
+save solution-before
+touch =Pause
+until 120 Find a solution
+frames 12
+touch =Find a solution
+until 2400 Watch solution
+frames 12
+save solution-ready
+touch =Watch solution
+until 120 Solution preview
+until 1400 52 / 52 home
+expect =81 moves
+frames 24
+save solution-preview-cleared
+touch =Back
+until 120 Resume
+frames 12
+touch =Resume
+until 300 0 / 52 home
+expect =0 moves
+frames 24
+save solution-original-restored

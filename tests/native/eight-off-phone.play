@@ -1,0 +1,50 @@
+# Eight Off portrait: four occupied cells, move into cell eight, undo and restart.
+# viewport 390x844@3
+until 600 Daily Deal
+frames 12
+touch =Modes
+until 120 Choose a mode
+frames 12
+swipe 50% 81% 50% 35% 18
+frames 18
+touch =Open Practice
+until 120 Shuffle strength
+frames 12
+touch =Eight Off
+until 120 Eight cells, four occupied at the start.
+frames 12
+save eight-off-selected
+touch =Winnable only
+frames 12
+touch =Deal: Strict
+until 300 Only a king can fill an empty column.
+until 120 column 8, card 6 of 6
+expect , cell 1
+expect , cell 2
+expect , cell 3
+expect , cell 4
+expect Empty cell 5
+expect Empty cell 8
+frames 30
+save eight-off-opening
+touch column 8, card 6 of 6
+frames 8
+touch =Empty cell 8
+until 120 1 moves
+until 120 column 8, card 5 of 5
+frames 24
+save eight-off-cell-eight
+touch =Undo
+until 120 0 moves
+until 120 Empty cell 8
+frames 24
+save eight-off-undo
+touch =Pause
+until 120 Eight Off
+expect Winnable deal
+frames 12
+touch =Restart deal
+until 300 column 8, card 6 of 6
+until 120 0 moves
+frames 30
+save eight-off-restart

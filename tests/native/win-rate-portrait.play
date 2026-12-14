@@ -1,0 +1,489 @@
+# viewport 390x844@2
+until 600 Daily Deal
+frames 10
+touch =Numbered Deals
+until 120 Next deal
+frames 10
+touch =Next deal
+frames 10
+touch =Deal
+until 300 =Collect
+frames 60
+frames 6
+touch =jack of spades, column 8, card 6 of 6
+frames 6
+touch =Empty cell 1
+frames 6
+touch =six of spades, column 8, card 5 of 5
+frames 6
+touch =seven of diamonds, column 7, card 6 of 6
+frames 6
+touch =ace of diamonds, column 8, card 4 of 4
+frames 6
+touch =diamonds foundation, empty
+frames 6
+touch =jack of spades, cell 1
+frames 6
+touch =queen of hearts, column 8, card 3 of 3
+frames 6
+touch =eight of hearts, column 2, card 7 of 7
+frames 6
+touch =Empty cell 1
+frames 6
+touch =seven of clubs, column 3, card 7 of 7
+frames 6
+touch =Empty cell 2
+frames 6
+touch =ace of clubs, column 3, card 6 of 6
+frames 6
+touch =clubs foundation, empty
+frames 6
+touch =ace of hearts, column 3, card 5 of 5
+frames 6
+touch =hearts foundation, empty
+frames 6
+touch =two of clubs, column 5, card 6 of 6
+frames 6
+touch =ace of clubs, clubs foundation
+frames 6
+touch =queen of diamonds, column 2, card 6 of 6
+frames 6
+touch =Empty cell 3
+frames 6
+touch =two of diamonds, column 2, card 5 of 5
+frames 6
+touch =ace of diamonds, diamonds foundation
+frames 6
+touch =eight of hearts, cell 1
+frames 6
+touch =nine of spades, column 5, card 5 of 5
+frames 6
+touch =seven of clubs, cell 2
+frames 6
+touch =eight of hearts, column 5, card 6 of 6
+frames 6
+touch =four of diamonds, column 6, card 6 of 6
+frames 6
+touch =Empty cell 1
+frames 6
+touch =queen of spades, column 6, card 5 of 5
+frames 6
+touch =king of diamonds, column 3, card 4 of 4
+frames 6
+touch =jack of spades, column 8, card 4 of 4
+frames 6
+touch =Empty cell 2
+frames 6
+touch =queen of hearts, column 8, card 3 of 3
+frames 6
+touch =Empty cell 4
+frames 6
+touch =three of diamonds, column 8, card 2 of 2
+frames 6
+touch =two of diamonds, diamonds foundation
+frames 6
+touch =four of diamonds, cell 1
+frames 6
+touch =three of diamonds, diamonds foundation
+frames 6
+touch =seven of diamonds, column 7, card 6 of 7
+frames 6
+touch =eight of spades, column 4, card 7 of 7
+frames 6
+touch =three of clubs, column 6, card 4 of 4
+frames 6
+touch =two of clubs, clubs foundation
+frames 6
+touch =four of hearts, column 7, card 5 of 5
+frames 6
+touch =Empty cell 1
+frames 6
+touch =six of hearts, column 7, card 4 of 4
+frames 6
+touch =seven of clubs, column 5, card 7 of 7
+frames 6
+touch =jack of diamonds, column 6, card 3 of 3
+frames 6
+touch =queen of spades, column 3, card 5 of 5
+frames 6
+touch =queen of hearts, cell 4
+frames 6
+touch =king of spades, column 6, card 2 of 2
+frames 6
+touch =jack of spades, cell 2
+frames 6
+touch =queen of hearts, column 6, card 3 of 3
+frames 6
+touch =four of spades, column 8, card 1 of 1
+frames 6
+touch =five of hearts, column 1, card 7 of 7
+frames 6
+touch =five of hearts, column 1, card 7 of 8
+frames 6
+touch =six of spades, column 4, card 9 of 9
+frames 6
+touch =ace of spades, column 1, card 6 of 6
+frames 6
+touch =spades foundation, empty
+frames 6
+touch =seven of diamonds, column 4, card 8 of 11
+frames 6
+touch =eight of clubs, column 1, card 5 of 5
+frames 6
+touch =eight of spades, column 4, card 7 of 7
+frames 6
+touch =Empty cell 2
+frames 6
+touch =queen of spades, column 3, card 5 of 6
+frames 6
+touch =king of hearts, column 4, card 6 of 6
+frames 6
+touch =five of diamonds, column 2, card 4 of 4
+frames 6
+touch =Empty cell 4
+frames 6
+touch =two of hearts, column 2, card 3 of 3
+frames 6
+touch =ace of hearts, hearts foundation
+frames 6
+touch =four of clubs, column 7, card 3 of 3
+frames 6
+touch =three of clubs, clubs foundation
+frames 6
+touch =ten of spades, column 7, card 2 of 2
+frames 6
+touch =jack of diamonds, column 4, card 8 of 8
+frames 6
+touch =five of diamonds, cell 4
+frames 6
+touch =six of clubs, column 7, card 1 of 1
+frames 6
+touch =king of diamonds, column 3, card 4 of 4
+frames 6
+touch =Empty cell 4
+frames 6
+touch =five of clubs, column 3, card 3 of 3
+frames 6
+touch =four of clubs, clubs foundation
+frames 6
+touch =four of hearts, cell 1
+frames 6
+touch =Empty column 8
+frames 6
+touch =queen of clubs, column 3, card 2 of 2
+frames 6
+touch =Empty cell 1
+frames 6
+touch =three of hearts, column 3, card 1 of 1
+frames 6
+touch =two of hearts, hearts foundation
+frames 6
+touch =four of hearts, column 8, card 1 of 1
+frames 6
+touch =three of hearts, hearts foundation
+frames 6
+touch =queen of clubs, cell 1
+frames 6
+touch =Empty column 3
+frames 6
+touch =four of spades, column 1, card 9 of 9
+frames 6
+touch =Empty cell 1
+frames 6
+touch =five of hearts, column 1, card 8 of 8
+frames 6
+touch =four of hearts, hearts foundation
+frames 6
+touch =five of diamonds, column 7, card 2 of 2
+frames 6
+touch =six of spades, column 1, card 7 of 7
+frames 6
+touch =six of clubs, column 7, card 1 of 1
+frames 6
+touch =five of clubs, clubs foundation
+frames 6
+touch =four of spades, cell 1
+frames 6
+touch =Empty column 7
+frames 6
+touch =eight of spades, cell 2
+frames 6
+touch =Empty column 8
+frames 6
+touch =seven of diamonds, column 1, card 6 of 8
+frames 6
+touch =eight of spades, column 8, card 1 of 1
+frames 6
+touch =six of hearts, column 5, card 8 of 8
+frames 6
+touch =Empty cell 1
+frames 6
+touch =seven of clubs, column 5, card 7 of 7
+frames 6
+touch =six of clubs, clubs foundation
+frames 6
+touch =eight of clubs, column 1, card 5 of 5
+frames 6
+touch =seven of clubs, clubs foundation
+frames 6
+touch =nine of clubs, column 1, card 4 of 4
+frames 6
+touch =eight of clubs, clubs foundation
+frames 6
+touch =six of hearts, cell 1
+frames 6
+touch =five of hearts, hearts foundation
+frames 6
+touch =king of clubs, column 1, card 3 of 3
+frames 6
+touch =Empty cell 1
+frames 6
+touch =seven of spades, column 1, card 2 of 2
+frames 6
+touch =eight of hearts, column 5, card 6 of 6
+frames 6
+touch =seven of hearts, column 1, card 1 of 1
+frames 6
+touch =six of hearts, hearts foundation
+frames 6
+touch =seven of spades, column 5, card 7 of 7
+frames 6
+touch =Empty cell 2
+frames 6
+touch =king of clubs, cell 1
+frames 6
+touch =Empty column 1
+frames 6
+touch =queen of hearts, column 6, card 3 of 4
+frames 6
+touch =king of clubs, column 1, card 1 of 1
+frames 6
+touch =queen of diamonds, cell 3
+frames 6
+touch =king of spades, column 6, card 2 of 2
+frames 6
+touch =eight of hearts, column 5, card 6 of 6
+frames 6
+touch =Empty cell 1
+frames 6
+touch =nine of spades, column 5, card 5 of 5
+frames 6
+touch =Empty cell 3
+frames 6
+touch =ten of clubs, column 2, card 2 of 2
+frames 6
+touch =nine of clubs, clubs foundation
+frames 6
+touch =two of spades, column 2, card 1 of 1
+frames 6
+touch =ace of spades, spades foundation
+frames 6
+touch =eight of hearts, cell 1
+frames 6
+touch =Empty column 2
+frames 6
+touch =eight of diamonds, column 5, card 4 of 4
+frames 6
+touch =Empty cell 1
+frames 6
+touch =ten of diamonds, column 5, card 3 of 3
+frames 6
+touch =jack of spades, column 1, card 3 of 3
+frames 6
+touch =jack of clubs, column 5, card 2 of 2
+frames 6
+touch =ten of clubs, clubs foundation
+frames 6
+touch =nine of spades, cell 3
+frames 6
+touch =ten of diamonds, column 1, card 4 of 4
+frames 6
+touch =eight of diamonds, cell 1
+frames 6
+touch =nine of spades, column 1, card 5 of 5
+frames 6
+touch =seven of spades, cell 2
+frames 6
+touch =eight of diamonds, column 1, card 6 of 6
+frames 6
+touch =queen of diamonds, column 6, card 3 of 3
+frames 6
+touch =Empty cell 1
+frames 6
+touch =nine of spades, column 1, card 5 of 7
+frames 6
+touch =ten of hearts, column 5, card 1 of 1
+frames 6
+touch =queen of clubs, column 3, card 1 of 1
+frames 6
+touch =Empty cell 2
+frames 6
+touch =queen of diamonds, cell 1
+frames 6
+touch =Empty column 3
+frames 6
+touch =jack of spades, column 1, card 3 of 4
+frames 6
+touch =queen of diamonds, column 3, card 1 of 1
+frames 6
+touch =queen of clubs, cell 2
+frames 6
+touch =jack of clubs, clubs foundation
+frames 6
+touch =queen of hearts, column 1, card 2 of 2
+frames 6
+touch =Empty cell 1
+frames 6
+touch =king of clubs, column 1, card 1 of 1
+frames 6
+touch =queen of clubs, clubs foundation
+frames 6
+touch =queen of hearts, cell 1
+frames 6
+touch =king of spades, column 6, card 2 of 2
+frames 6
+touch =king of diamonds, cell 4
+frames 6
+touch =Empty column 1
+frames 6
+touch =queen of hearts, column 6, card 3 of 3
+frames 6
+touch =Empty cell 1
+frames 6
+touch =queen of spades, column 4, card 7 of 9
+frames 6
+touch =king of diamonds, column 1, card 1 of 1
+frames 6
+touch =king of hearts, column 4, card 6 of 6
+frames 6
+touch =Empty cell 2
+frames 6
+touch =king of spades, column 6, card 2 of 2
+frames 6
+touch =Empty cell 3
+frames 6
+touch =three of spades, column 6, card 1 of 1
+frames 6
+touch =two of spades, spades foundation
+frames 6
+touch =four of spades, column 7, card 1 of 1
+frames 6
+touch =three of spades, spades foundation
+frames 6
+touch =five of diamonds, column 8, card 4 of 4
+frames 6
+touch =four of diamonds, diamonds foundation
+frames 6
+touch =nine of diamonds, column 4, card 5 of 5
+frames 6
+touch =ten of spades, column 1, card 4 of 4
+frames 6
+touch =five of spades, column 4, card 4 of 4
+frames 6
+touch =four of spades, spades foundation
+frames 6
+touch =six of spades, column 8, card 3 of 3
+frames 6
+touch =five of spades, spades foundation
+frames 6
+touch =jack of hearts, column 4, card 3 of 3
+frames 6
+touch =Empty cell 4
+frames 6
+touch =six of diamonds, column 4, card 2 of 2
+frames 6
+touch =five of diamonds, diamonds foundation
+frames 6
+touch =seven of spades, column 5, card 4 of 4
+frames 6
+touch =six of spades, spades foundation
+frames 6
+touch =eight of hearts, column 2, card 1 of 1
+frames 6
+touch =seven of hearts, hearts foundation
+frames 6
+touch =seven of diamonds, column 8, card 2 of 2
+frames 6
+touch =six of diamonds, diamonds foundation
+frames 6
+touch =eight of diamonds, column 5, card 3 of 3
+frames 6
+touch =seven of diamonds, diamonds foundation
+frames 6
+touch =eight of spades, column 8, card 1 of 1
+frames 6
+touch =seven of spades, spades foundation
+frames 6
+touch =nine of diamonds, column 1, card 5 of 5
+frames 6
+touch =eight of diamonds, diamonds foundation
+frames 6
+touch =nine of hearts, column 4, card 1 of 1
+frames 6
+touch =eight of hearts, hearts foundation
+frames 6
+touch =nine of spades, column 5, card 2 of 2
+frames 6
+touch =eight of spades, spades foundation
+frames 6
+touch =ten of spades, column 1, card 4 of 4
+frames 6
+touch =nine of spades, spades foundation
+frames 6
+touch =ten of diamonds, column 3, card 3 of 3
+frames 6
+touch =nine of diamonds, diamonds foundation
+frames 6
+touch =jack of diamonds, column 1, card 3 of 3
+frames 6
+touch =ten of diamonds, diamonds foundation
+frames 6
+touch =ten of hearts, column 5, card 1 of 1
+frames 6
+touch =nine of hearts, hearts foundation
+frames 6
+touch =jack of hearts, cell 4
+frames 6
+touch =ten of hearts, hearts foundation
+frames 6
+touch =jack of spades, column 3, card 2 of 2
+frames 6
+touch =ten of spades, spades foundation
+frames 6
+touch =queen of hearts, cell 1
+frames 6
+touch =jack of hearts, hearts foundation
+frames 6
+touch =queen of spades, column 1, card 2 of 2
+frames 6
+touch =jack of spades, spades foundation
+frames 6
+touch =king of hearts, cell 2
+frames 6
+touch =queen of hearts, hearts foundation
+frames 6
+touch =queen of diamonds, column 3, card 1 of 1
+frames 6
+touch =jack of diamonds, diamonds foundation
+frames 6
+touch =king of spades, cell 3
+frames 6
+touch =queen of spades, spades foundation
+frames 6
+touch =king of diamonds, column 1, card 1 of 1
+frames 6
+touch =queen of diamonds, diamonds foundation
+until 600 Deal cleared.
+frames 30
+expect Standard — Wins: 1/1 · 100%
+save win-rate-result
+touch =Leave
+until 300 Daily Deal
+frames 12
+touch =Scores
+until 120 Win rate
+expect Standard — Wins: 1/1 · 100%
+expect 3 cells — No results yet.
+expect Eight Off — No results yet.
+frames 18
+save win-rate-portrait-scores

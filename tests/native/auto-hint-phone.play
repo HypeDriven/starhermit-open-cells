@@ -1,0 +1,38 @@
+# An idle board offers a hint. Input restarts the interval, and the same board stays quiet.
+# viewport 390x844@3
+until 600 Daily Deal
+frames 12
+touch =Play
+until 300 column 1, card 7 of 7
+frames 480
+key ArrowRight 6
+frames 465
+save auto-hint-recent-input
+until 650 Hint: move
+frames 16
+save auto-hint-idle
+frames 200
+key ArrowRight 6
+frames 925
+save auto-hint-same-position
+touch =Pause
+until 120 Resume
+frames 12
+touch =Settings
+until 120 Automatic hints
+frames 12
+touch =Automatic hints
+frames 12
+save auto-hint-off
+touch =Close Settings
+until 120 Resume
+frames 12
+touch =Resume
+until 120 Empty cell 1
+frames 12
+touch column 1, card 7 of 7
+frames 8
+touch =Empty cell 1
+until 120 1 moves
+frames 925
+save auto-hint-disabled-position

@@ -20,11 +20,105 @@ test('deal is deterministic and a full permutation', () => {
   assert.equal(a[7].length, 6);
 });
 
+test('numbered catalog reserves a stable seed for every valid number', () => {
+  assert.equal(R.numberedSeed(1), 0x4f430001);
+  assert.equal(R.numberedSeed(32000), 0x4f437d00);
+  assert.notDeepEqual(R.deal(R.numberedSeed(1)), R.deal(R.numberedSeed(2)));
+  for (const invalid of [0, -1, 32001, 1.5, NaN, Infinity, '1']) {
+    assert.equal(R.numberedSeed(invalid), null);
+  }
+});
+
+test('Practice shuffle strengths favor more or fewer opening options', () => {
+  const certified = require('../assets/practice-winnable.json');
+  for (const catalog of [undefined, certified]) {
+    for (const entropy of [1, 42, 12345, 0xffffffff]) {
+      const easy = R.practiceSeed(entropy, 'easy', catalog);
+      const medium = R.practiceSeed(entropy, 'medium', catalog);
+      const hard = R.practiceSeed(entropy, 'hard', catalog);
+      assert.ok(R.practiceOpeningScore(easy) >= R.practiceOpeningScore(medium));
+      assert.ok(R.practiceOpeningScore(hard) <= R.practiceOpeningScore(medium));
+      assert.ok(R.practiceOpeningScore(easy) > R.practiceOpeningScore(hard));
+      assert.equal(medium, catalog ? catalog[entropy % catalog.length] : entropy);
+      if (catalog) assert.ok([easy, medium, hard].every(seed => catalog.includes(seed)));
+    }
+  }
+});
+
 test('state round-trips through serialization', () => {
   const s = fresh(7);
   const s2 = R.deserialize(R.serialize(s));
   assert.deepEqual(s, s2);
   assert.equal(R.stateHash(s), R.stateHash(s2));
+});
+
+test('Seahaven deals ten stacks of five and starts with two occupied cells', () => {
+  const constraints = { layout: 'seahaven' };
+  const s = R.createState({ seed: 42, constraints });
+  assert.equal(s.ruleset, 'open-cells/seahaven/1');
+  assert.equal(s.constraints.build, 'same-suit');
+  assert.equal(s.tableau.length, 10);
+  assert.ok(s.tableau.every(col => col.length === 5));
+  assert.equal(s.cells[0], null);
+  assert.equal(s.cells[3], null);
+  assert.ok(s.cells[1] !== null && s.cells[2] !== null);
+  assert.equal(new Set(s.tableau.flat().concat(s.cells.filter(card => card !== null))).size, 52);
+  assert.deepEqual(R.deserialize(R.serialize(s)), s);
+  assert.deepEqual(R.createState({ seed: 42, constraints }), s);
+  assert.equal(fresh(42).tableau.length, 8);
+});
+
+test('Eight Off deals eight stacks of six and four cards into the first four cells', () => {
+  const s = R.createState({ seed: 42, constraints: { layout: 'eight-off', cellsAvailable: 3, noAuto: true } });
+  assert.equal(s.ruleset, 'open-cells/eight-off/1');
+  assert.equal(s.constraints.build, 'same-suit');
+  assert.equal(s.constraints.cellsAvailable, 8);
+  assert.equal(s.constraints.noAuto, true);
+  assert.equal(s.tableau.length, 8);
+  assert.ok(s.tableau.every(col => col.length === 6));
+  assert.ok(s.cells.slice(0, 4).every(card => card !== null));
+  assert.deepEqual(s.cells.slice(4), [null, null, null, null]);
+  assert.equal(new Set(s.tableau.flat().concat(s.cells.slice(0, 4))).size, 52);
+  assert.deepEqual(R.deserialize(R.serialize(s)), s);
+  const classic = fresh(42);
+  assert.equal(classic.cells.length, 4);
+  assert.equal(classic.tableau[0].length, 7);
+});
+
+test('Seahaven needs a king on empty columns and uses only cells for run capacity', () => {
+  const tableau = [[0, 12, 11], [24], [5], [], [], ...Array.from({ length: 5 }, () => [])];
+  for (let card = 0; card < 52; card++) {
+    if (![0, 12, 11, 24, 5].includes(card)) tableau[5 + card % 5].push(card);
+  }
+  const s = R.createState({ seed: 42, constraints: { layout: 'seahaven' }, tableau });
+  const loc = index => ({ zone: 'tableau', index });
+  assert.equal(R.maxMovableSequence(s, 3), 5);
+  assert.equal(R.validateMove(s, loc(0), loc(3), 2).ok, true);
+  assert.equal(R.validateMove(s, loc(1), loc(3), 1).reason, 'empty-column-king');
+  assert.equal(R.validateMove(s, loc(2), loc(3), 1).reason, 'empty-column-king');
+  assert.ok(R.enumerateActions(s).some(a => a.from?.index === 0 && a.to?.zone === 'tableau' && a.to.index === 3 && a.count === 2));
+  assert.ok(R.enumerateActions(s).every(a => a.from?.zone !== 'tableau' || a.from.index !== 1 || a.to?.zone !== 'tableau' || a.to.index !== 3));
+  const moved = R.applyCommand(s, mv(loc(0), loc(3), 2));
+  const banked = R.applyCommand(moved, mv(loc(0), { zone: 'foundation', index: 0 }));
+  assert.deepEqual(banked.foundations[0], [0]);
+  assert.equal(R.validateMove(banked, { zone: 'foundation', index: 0 }, { zone: 'cell', index: 0 }, 1).reason, 'foundation-locked');
+});
+
+test('Eight Off has cell-limited runs and kings-only empty columns', () => {
+  const tableau = [[0, 12, 11], [5], [], ...Array.from({ length: 5 }, () => [])];
+  for (let card = 0; card < 52; card++) {
+    if (![0, 12, 11, 5].includes(card)) tableau[3 + card % 5].push(card);
+  }
+  const s = R.createState({ seed: 42, constraints: { layout: 'eight-off' }, tableau });
+  const col = index => ({ zone: 'tableau', index });
+  const cell = index => ({ zone: 'cell', index });
+  assert.equal(R.maxMovableSequence(s, 2), 9);
+  assert.equal(R.validateMove(s, col(0), col(2), 2).ok, true);
+  assert.equal(R.validateMove(s, col(1), col(2), 1).reason, 'empty-column-king');
+  const parked = R.applyCommand(s, mv(col(1), cell(7)));
+  assert.equal(parked.cells[7], 5);
+  assert.equal(R.maxMovableSequence(parked, 2), 8);
+  assert.equal(R.validateMove(parked, cell(7), col(2), 1).reason, 'empty-column-king');
 });
 
 test('deserialize rejects corrupt states', () => {
@@ -106,6 +200,13 @@ test('tableau builds down alternating colors', () => {
   const s = R.createState({ seed: 1, tableau });
   assert.equal(R.validateMove(s, { zone: 'tableau', index: 1 }, { zone: 'tableau', index: 0 }, 1).ok, true); // 6S onto 7H
   assert.equal(R.validateMove(s, { zone: 'tableau', index: 2 }, { zone: 'tableau', index: 0 }, 1).reason, 'tableau-order'); // 6H onto 7H same color
+  const baker = R.createState({ seed: 1, tableau, constraints: { build: 'same-suit' } });
+  assert.equal(baker.ruleset, 'open-cells/bakers/1');
+  assert.equal(R.validateMove(baker, { zone: 'tableau', index: 1 }, { zone: 'tableau', index: 0 }, 1).reason, 'tableau-order');
+  assert.equal(R.validateMove(baker, { zone: 'tableau', index: 2 }, { zone: 'tableau', index: 0 }, 1).ok, true);
+  const ontoFirst = R.enumerateActions(baker).filter(a => a.to?.zone === 'tableau' && a.to.index === 0);
+  assert.ok(ontoFirst.some(a => a.from.index === 2));
+  assert.ok(ontoFirst.every(a => a.from.index !== 1));
 });
 
 test('supermove capacity respects free cells and empty columns', () => {
@@ -120,6 +221,8 @@ test('ordered run detection', () => {
   assert.equal(R.orderedRunLength([8, 20, 45]), 3);
   assert.equal(R.orderedRunLength([7, 20, 45]), 2); // 8S breaks under 8H (same rank)
   assert.equal(R.orderedRunLength([8, 22, 45]), 1); // 10H breaks the rank chain
+  assert.equal(R.orderedRunLength([8, 7, 6], 'same-suit'), 3);
+  assert.equal(R.orderedRunLength([8, 20, 45], 'same-suit'), 1);
 });
 
 test('invalid moves do not mutate and count as invalid', () => {

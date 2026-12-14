@@ -1,0 +1,31 @@
+# Eight Off landscape keeps the reserve and foundation rows independently touchable.
+# viewport 844x390@3
+until 600 Daily Deal
+frames 12
+touch =Modes
+until 120 Choose a mode
+frames 12
+swipe 43% 78% 43% 44% 18
+frames 18
+touch =Open Practice
+until 120 Eight Off
+frames 12
+touch =Eight Off
+until 120 Eight cells, four occupied at the start.
+frames 12
+swipe 50% 80% 50% 34% 18
+frames 18
+touch =Deal: Strict
+until 300 =Collect
+until 120 column 8, card 6 of 6
+expect Empty cell 8
+expect hearts foundation, empty
+frames 30
+save eight-off-landscape-opening
+touch column 8, card 6 of 6
+frames 8
+touch =Empty cell 8
+until 120 1 moves
+until 120 column 8, card 5 of 5
+frames 24
+save eight-off-landscape-move

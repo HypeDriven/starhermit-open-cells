@@ -7,14 +7,14 @@ temporary cells, a fully visible eight-column tableau, four suit foundations.
 Everything is deterministic and inspectable: every deal has a seed, every
 result a replayable command log.
 
-A StarHermit engine script game (engine 1.47.0, `engine.minor=47`): played
+A StarHermit engine script game (engine 1.62.0, `engine.minor=62`): played
 natively by the StarHermit client and in browsers by the engine's web runtime
 (`index.html` is the engine's loader, written by `npm run package`).
 
 ## Run
 
 - **Native:** `starhermit .` in this folder (the published runtime, e.g.
-  `~/sh/runtime/1.47.0/starhermit-1.47.0-linux-x86_64/starhermit`).
+  `~/starhermit-runtime/starhermit-1.62.0-linux-x86_64/starhermit`).
 - **Browser:** serve the folder (`python3 -m http.server`) and open it; the
   loader fetches the pinned engine.
 - `starhermit.txt` declares the manifest, `server=score-script.js` (the
@@ -34,7 +34,8 @@ natively by the StarHermit client and in browsers by the engine's web runtime
 ## Modes
 
 Learn (6 interactive lessons), Journey (40 authored, solver-validated stages),
-Daily (one UTC seed), Practice (three difficulties, unranked), Challenge
+Daily (one UTC seed), Practice (three difficulties, unranked), Numbered Deals
+(32,000 replayable unranked deals with saved completion marks), Challenge
 (constrained deals), Score Chase (seeded boards). Progress, boards and
 achievements live in the engine save (device + cloud when signed in).
 

@@ -6,92 +6,28 @@
  *   node tools/validate.js            validate all content (parallel, streaming)
  *   node tools/validate.js --rescue   also find replacement seeds for any
  *                                     unproven deal (parallel candidate scan)
+ *   node tools/validate.js --practice-pool       write verified Practice seeds
+ *   node tools/validate.js --check-practice-pool recheck every published seed
+ *   add --bakers, --seahaven or --eight-off to select that table's catalog
  *
  * Solver: iterative DFS with a transposition table. Safe auto-collects are
  * forced (no branching). Empty columns are interchangeable — only one empty
  * target is ever branched on.
  */
 const R = require('../src/rules.js');
+const Solver = require('../src/solver.js');
 const C = require('../src/content.js');
 const { Worker, isMainThread, workerData, parentPort } = require('worker_threads');
 const os = require('os');
+const { readFileSync, writeFileSync } = require('fs');
+const { join } = require('path');
 
 const NODE_CAP = 200000;
 
 // ---------------------------------------------------------------- solver core
 
-function canonKey(s) {
-  const cells = s.cells.filter(x => x !== null).sort((a, b) => a - b);
-  const cols = s.tableau.map(c => c.join(',')).sort();
-  return JSON.stringify([cells, s.foundations.map(f => f.length), cols]);
-}
-
-function forcedAuto(s) {
-  if (s.constraints && s.constraints.noAuto) return s; // noAuto deals: nothing is forced
-  let cur = s;
-  for (;;) {
-    if (cur.status !== 'active') return cur; // terminal states reject moves
-    const moves = R.findSafeAutoMoves(cur);
-    if (!moves.length) return cur;
-    let applied = false;
-    for (const m of moves) {
-      const v = R.validateMove(cur, m.from, m.to, 1);
-      if (v.ok) {
-        cur = R.applyCommand(cur, { type: 'move', from: m.from, to: m.to, count: 1 });
-        applied = true;
-      }
-    }
-    if (!applied) return cur; // no progress possible (e.g. limit reached) — stop
-  }
-}
-
-function orderedMoves(s) {
-  const acts = R.enumerateActions(s).filter(a => a.kind === 'move');
-  let emptyUsed = false;
-  const out = [];
-  for (const a of acts) {
-    if (a.to.zone === 'tableau' && s.tableau[a.to.index].length === 0) {
-      if (emptyUsed) continue; // empty columns are interchangeable
-      emptyUsed = true;
-    }
-    let score = 0;
-    if (a.to.zone === 'foundation') score = 100;
-    else if (a.to.zone === 'tableau' && s.tableau[a.to.index].length > 0) score = 60 + a.count * 2;
-    else if (a.to.zone === 'tableau') score = a.count > 1 ? 40 + a.count : 25;
-    else score = 5;
-    if (a.from.zone === 'cell') score += 15;
-    if (a.to.zone === 'tableau' && s.tableau[a.to.index].length === 0 &&
-        a.from.zone === 'tableau' && a.count < s.tableau[a.from.index].length) score += 10;
-    out.push({ a, score });
-  }
-  out.sort((x, y) => y.score - x.score);
-  return out.map(x => x.a);
-}
-
 function solvable(seed, constraints, cap) {
-  const NODE_LIMIT = cap || NODE_CAP;
-  const start = forcedAuto(R.createState({ seed, constraints }));
-  if (start.status === 'won') return { ok: true, nodes: 0, movesUsed: start.moves };
-  const seen = new Set();
-  let nodes = 0;
-  const stack = [{ s: start, moves: orderedMoves(start), next: 0 }];
-  seen.add(canonKey(start));
-  while (stack.length) {
-    if (nodes++ > NODE_LIMIT) return { ok: false, nodes, capped: true };
-    const frame = stack[stack.length - 1];
-    if (frame.next >= frame.moves.length) { stack.pop(); continue; }
-    const a = frame.moves[frame.next++];
-    let next = R.applyCommand(frame.s, { type: 'move', from: a.from, to: a.to, count: a.count });
-    if (next.status === 'won') return { ok: true, nodes, movesUsed: next.moves };
-    if (next.status !== 'active') continue;
-    next = forcedAuto(next);
-    if (next.status === 'won') return { ok: true, nodes, movesUsed: next.moves };
-    const key = canonKey(next);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    stack.push({ s: next, moves: orderedMoves(next), next: 0 });
-  }
-  return { ok: false, nodes };
+  return Solver.solve(R.createState({ seed, constraints }), cap || NODE_CAP);
 }
 
 // A move-limited deal is proven by exhibiting a solution within the limit.
@@ -115,6 +51,7 @@ function proveDeal(seed, constraints, cap) {
 if (!isMainThread) {
   const t = workerData;
   const r = proveDeal(t.seed, t.constraints, t.cap);
+  delete r.commands;
   parentPort.postMessage({ jobId: t.jobId, result: r });
   return;
 }
@@ -204,7 +141,54 @@ function makePool(size) {
   };
 }
 
+async function practicePool(check, table) {
+  const file = join(__dirname, '..', 'assets', `${table}-winnable.json`);
+  const count = { practice: 256, bakers: 128, seahaven: 64, 'eight-off': 128 }[table];
+  const cap = 3500;
+  // A solution with three cells and no Collect also works on both four-cell desks.
+  const standardStrict = C.PRACTICE_DIFFICULTIES.find(d => d.id === 'strict').constraints;
+  const modifiers = { practice: {}, bakers: { build: 'same-suit' }, seahaven: { layout: 'seahaven' }, 'eight-off': { layout: 'eight-off' } };
+  const strict = { ...standardStrict, ...modifiers[table] };
+  const name = { practice: 'Practice', bakers: "Baker's Game", seahaven: 'Seahaven Towers', 'eight-off': 'Eight Off' }[table];
+  const pool = makePool(2);
+  const prove = (seed, jobId) => pool.run({ seed, jobId, constraints: strict, cap }).then(result => {
+    if (result.error) throw new Error(result.error);
+    return result.ok;
+  });
+  if (check) {
+    const seeds = JSON.parse(readFileSync(file, 'utf8'));
+    if (!Array.isArray(seeds) || seeds.length !== count || new Set(seeds).size !== count ||
+        !seeds.every(seed => Number.isInteger(seed) && seed > 0 && seed <= 0xffffffff)) {
+      throw new Error('Invalid winnable Practice seed catalog');
+    }
+    const proven = await Promise.all(seeds.map(prove));
+    const unproven = seeds.filter((seed, i) => !proven[i]);
+    if (unproven.length) throw new Error('Unverified Practice seeds: ' + unproven.join(', '));
+    console.log(`Verified all ${count} ${name} seeds under Strict rules.`);
+    return;
+  }
+  const seeds = [];
+  const tried = new Set();
+  for (let first = 0; first < 8192 && seeds.length < count; first += 32) {
+    const batch = [];
+    for (let i = first; i < first + 32; i++) {
+      const seed = R.hashString(`open-cells/${table}/winnable/v1/${i}`) || 1;
+      if (!tried.has(seed)) { tried.add(seed); batch.push(seed); }
+    }
+    const proven = await Promise.all(batch.map((seed, i) => prove(seed, first + i)));
+    for (let i = 0; i < batch.length && seeds.length < count; i++) {
+      if (proven[i]) seeds.push(batch[i]);
+    }
+  }
+  if (seeds.length !== count) throw new Error(`Found only ${seeds.length} winnable Practice seeds.`);
+  writeFileSync(file, JSON.stringify(seeds) + '\n');
+  console.log(`Wrote ${count} ${name} seeds proven under Strict rules.`);
+}
+
 async function main() {
+  const table = ['bakers', 'seahaven', 'eight-off'].find(name => process.argv.includes(`--${name}`)) || 'practice';
+  if (process.argv.includes('--check-practice-pool')) return practicePool(true, table);
+  if (process.argv.includes('--practice-pool')) return practicePool(false, table);
   const doRescue = process.argv.includes('--rescue');
   const pool = makePool(Math.min(os.cpus().length, 16));
 
@@ -266,4 +250,4 @@ async function main() {
   process.exit(failures ? (Object.keys(patch).length === failed.filter(t => t.prefix).length ? 2 : 1) : 0);
 }
 
-main();
+main().catch(error => { console.error(error); process.exitCode = 1; });

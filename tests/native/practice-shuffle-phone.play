@@ -1,0 +1,54 @@
+# Practice shuffle choice and restart are independent of cell count and Winnable only.
+# viewport 390x844@3
+until 600 Daily Deal
+frames 12
+touch =Modes
+until 120 Choose a mode
+frames 12
+swipe 50% 81% 50% 35% 18
+frames 18
+touch =Open Practice
+until 120 Shuffle strength
+frames 12
+save shuffle-medium-default
+touch =Easy shuffle
+frames 10
+save shuffle-easy-selected
+touch =Deal: Standard
+until 300 Empty cell 1
+frames 30
+save shuffle-easy-opening
+touch =Pause
+until 120 Easy shuffle
+frames 12
+touch =Restart deal
+until 300 Empty cell 1
+frames 30
+save shuffle-easy-restart
+touch =Pause
+until 120 Easy shuffle
+frames 12
+touch =Leave deal
+until 120 Modes
+frames 12
+touch =Modes
+until 120 Choose a mode
+frames 12
+swipe 50% 81% 50% 35% 18
+frames 18
+touch =Open Practice
+until 120 Shuffle strength
+frames 12
+save shuffle-easy-retained
+touch =Hard shuffle
+frames 10
+touch =Winnable only
+frames 12
+save shuffle-hard-selected
+touch =Deal: Strict
+until 300 Empty cell 1
+frames 30
+touch =Pause
+until 120 Hard shuffle
+expect Winnable deal
+save shuffle-hard-paused

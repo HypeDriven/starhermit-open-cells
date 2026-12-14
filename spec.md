@@ -16,7 +16,7 @@ to put a card that has nowhere to go — Open Cells is the puzzle of spending th
 | Genre | Open-information solitaire / deterministic card puzzle |
 | Players | 1, with asynchronous score comparison |
 | Session | 2 min (a Learn lesson) to ~10 min (a full deal) |
-| Platforms | The StarHermit engine 1.55.0 (script game, host API 1.55, `engine.minor=55`): natively in the StarHermit client and in browsers through the engine's web runtime; desktop and phones, portrait and landscape; keyboard, mouse, touch and gamepad |
+| Platforms | The StarHermit engine 1.62.0 (script game, host API 1.62, `engine.minor=62`): natively in the StarHermit client and in browsers through the engine's web runtime; desktop and phones, portrait and landscape; keyboard, mouse, touch and gamepad |
 | Rendering | `starhermit:scene` desk (the browser build's three.js r152 scene ported as written) under a `starhermit:ui` interface; every card and slot is also a named accessibility target |
 | Persistence | The engine save (`starhermit:storage` `saves`): on the device and, signed in, in the player's cloud slot |
 | Networking | The StarHermit platform through `starhermit:platform` when signed in; guests play fully offline |
@@ -25,7 +25,7 @@ to put a card that has nowhere to go — Open Cells is the puzzle of spending th
 
 | Path | Responsibility |
 |---|---|
-| `starhermit.txt` | Manifest: `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, `engine.capabilities=platform,storage,clipboard`, `server=score-script.js`, `cover=cover.jpg`, a `control.*` line and an `engine.gamepad.*` line per action. |
+| `starhermit.txt` | Manifest: `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.62.0`, `engine.minor=62`, `engine.capabilities=platform,storage,clipboard`, `server=score-script.js`, `cover=cover.jpg`, a `control.*` line and an `engine.gamepad.*` line per action. |
 | `index.html`, `starhermit-files.json` | The engine's web loader and file index, written by `npm run package` (`starhermit package --web .`); never edited by hand. |
 | `native/main.ts` | Entry module: the app state machine and screen stack, starting every mode, resuming the saved deal, session events (sounds, sparks, nudges, announcements, lessons), selection and moves from taps, drags, double taps, keys and pads (the board cursor), hints, Collect, undo, restart / concede confirmations, the deal clock on fixed steps, results and progression bookkeeping, lifecycle. |
 | `native/screens.ts` | Every screen on `starhermit:ui`: top bar, rails, tray, the board's named targets and cursor, and the overlay screens (§7). |
@@ -179,14 +179,22 @@ Seeds are 32-bit. Journey and challenge seeds are baked constants (solver-proven
 Score-chase seeds are `hashString('open-cells/chase/' + typedString)`. `stateHash` is FNV-1a over
 `[cells, foundations, tableau, turn, moves, invalid, status]`.
 
-### Undo, hints, replay (`src/session.js`)
+### Undo, redo, hints, replay (`src/session.js`)
 
-Undo keeps up to 500 serialized snapshots; each undo pops one and counts against the score. Hints
+Undo keeps up to 500 prior states and their commands. Each undo restores a prior state and incurs a score cost. Redo reapplies the next undone move or Collect command. A different successful move clears the redo history. Saved deals retain both histories. Hints
 call `rankHints` — the same enumeration play uses — preferring foundation moves (100), then
 productive tableau moves (50 + count), then column-emptying moves (30 + count), then cell parking
 (10). `exportReplay` emits `{schema, dealId, seed, ruleset, constraints, tableau, initialHash,
 commands, finalHash}`; `validateReplay` re-executes it and reports the first mismatching index.
 Commands carry ids, so a duplicate id is rejected as `duplicate-command`.
+
+Automatic hints are on by default and can be disabled in Settings. After 15 active seconds without board input, a hint shows the suggested source and target without making the move. A position that has already received a hint stays quiet after Undo or Continue. When no hint move exists, the notice offers Undo or Restart. Learn keeps its own prompts.
+
+Find a solution in Pause searches the current position and then works backward through the available undo history. The worker can return the newest position it verifies before reaching its search budget. It spends a separate bounded pass looking for a shorter version of a long proof. Watch solution plays the proven moves on a separate board. Rewind restores the verified position in the live deal and keeps the old moves available through Redo. Learn keeps its authored steps.
+
+Results shows the record for the finished deal's rules. Scores lists Standard, three-cell, two-cell, Baker's Game, Seahaven Towers, and Eight Off separately. Wins, losses, and concessions count when a deal reaches Results. Lessons, previews, and still-resumable deals do not count. Existing overall totals stay in the save. Per-rule records begin with the first results that can be attributed to a rules group.
+
+The Daily calendar selects a UTC date and opens its standard deal and five tasks. Earlier dates remain available for unranked play. Future dates are disabled. The standard deal keeps its original seed and today's ranked entry. The move-par, timed, two-cell, no-Collect, and no-Undo tasks draw from fixed seed pools and keep separate completion marks. Their results do not affect the ranked daily streak.
 
 ---
 
@@ -197,7 +205,8 @@ Commands carry ids, so a duplicate id is rejected as `duplicate-command`.
 | Learn | 6 lessons (`LESSONS`) | no | Hand-built 52-card positions with the teaching cards on top; each step names a required action (`move-to-tableau`, `move-to-cell`, `move-from-cell`, `move-to-foundation`, `move-sequence`, `auto`) and only that action advances it. |
 | Journey | 40 stages, 4 arcs of 10 | yes | Difficulty comes from pars first, then constraints introduced one at a time: clocks (11–14), 3 cells (15–20), move limits and `noAuto` (21–30), 2 cells combined with everything (31–40). Every 10th stage is a mastery check. Stage *n* unlocks when *n−1* is complete. |
 | Daily | one UTC deal | yes | Standard rules, par 120 moves / 6:00. The title shows the deal id and the countdown to the next one; a streak is tracked in the save. |
-| Practice | Relaxed / Standard / Strict | no | Relaxed and Standard are the classic desk; Strict is 3 cells and no Collect. Restart and undo are free. |
+| Numbered Deals | 1–32,000, original Open Cells catalog | no | Standard four-cell rules. Browse or enter a number, retry its layout, and see which deals you have solved. Wins merge with cloud progress. |
+| Practice | Classic / Baker’s Game / Seahaven Towers / Eight Off | no | Classic builds down in alternating colors. The variants build down in suit and keep separate local scores. Seahaven deals ten columns of five with two cards in cells. Eight Off deals eight columns of six with four of its eight cells occupied. On both reserve tables only kings can lead into empty columns, each free cell adds one card of run capacity, and foundation cards stay until Undo. Strict disables Collect and uses three cells on every table except Eight Off, where all eight cells remain available. Shuffle strength and Winnable only are independent of these rules. |
 | Challenge | 6 constrained deals | yes | Fixed rulesets with baked seeds (Two Drawers, The Strict Ledger, The Brass Clock, Bare Hands, Cramped and Counted, The Brass Ordeal). |
 | Score Chase | player-typed seed string | yes | Standard rules on a derived seed, compared on the boards. |
 
@@ -224,6 +233,7 @@ and every shipped seed is solvable; `--rescue` searches replacement seeds for an
 | Return to origin | Drop on the source pile | same | — | A cancel: no turn, no invalid attempt, no penalty. |
 | Board cursor | Arrow keys (`nav_*`) | — | D-pad / left stick | Moves between cells, foundations (right to left, as on the desk) and the columns' cards (board-dom.js's grid navigation); drawn as an accent frame and announced ("nine of diamonds, column 3, card 5 of 7"). |
 | Undo / Hint / Collect | Z / H / A, or the Actions rail / tray | the tray | West / North / right shoulder | Undo pops a snapshot; Hint rings the best ranked legal move and announces it; Collect sweeps every safe card home (not in no-auto deals). |
+| Redo | Y or the Actions rail | Redo in the tray | left shoulder | Restores the next undone move or Collect command. |
 | Pause | P, Escape (no selection), Pause in the top bar or tray | the tray | Start | Pause screen; the clock stops. |
 | Restart / Concede | R, the rail's Restart / Concede | pause → Restart deal | Select (restart) | An inline Yes / Cancel confirmation (replaces `window.confirm`). |
 | Camera reset | 0 / Numpad 0 | — | right stick press | Re-frames the desk. |
@@ -269,10 +279,10 @@ and saves it; the player resumes deliberately.
 
 - **≥ 1024 px wide:** the top bar; the Objective / Progress rail (240 px) left, the Actions rail
   (220 px) right, the desk between them.
-- **< 1024 px landscape:** a 150 px Objective / Progress rail beside the desk; the tray (Undo, Hint,
+- **< 1024 px landscape:** a 150 px Objective / Progress rail beside the desk; the tray (Undo, Redo, Hint,
   Collect, Pause) along the bottom.
 - **< 1024 px portrait:** the rail becomes a wrapping strip above the desk (never over the cards); the
-  tray holds Undo / Hint / Collect / Pause in the thumb zone. Left-handed mirrors the tray.
+  tray holds Undo / Redo / Hint / Collect / Pause in the thumb zone. Left-handed mirrors the tray.
 - Safe areas and the UI scale are the runtime's (Options › text size and large screens); the desk is
   framed in the playfield rectangle left between the bars and rails (`setViewOffset`), with the desk
   colour painted around it.
@@ -544,6 +554,7 @@ results carry a replay envelope that `validateReplay` accepts.
   old browser progress does not migrate.
 - **Practice seeds** come from the device clock hashed with a counter (no `Math.random` in the rules
   path), so two practice deals in one frame differ.
+  Medium keeps the first shuffle. Easy and Hard select from up to 16 shuffles based on how close low cards are to the surface and how many exposed cards can move onto another column. Winnable only draws those candidates from the seed catalog verified with three cells and no Collect.
 
 ---
 
@@ -560,6 +571,10 @@ results carry a replay envelope that `validateReplay` accepts.
 The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-SG`, `en-HK`, `en-BQ`, `es-CO`, `de-IT`, `fr-IT`, `es-CL`, `es-AR`, `es-EC`, `de-BR`. These reuse the corresponding existing translations in their language family. The runtime can resolve the exact regional tag. Language selection is available from the game’s Options panel or F2 and is saved per player in `ui.language`. Changes apply during play. Additional national, regional and indigenous language packs are only shipped once every English message has a translation with intact placeholders and markup. Complete additional language tables: `ja-JP`, `nl-BE`, `zh-SG`, `ms-SG`, `yue-HK`, `nl-NL`, `id-ID`, `ta-SG`, `zh-HK`, `fi-FI`, `sv-FI`, `et-EE`, `vi-VN`, `ru-FI`, `ru-EE`, `su-ID`, `da-DE`, `lb-BE`, `co-FR`, `eu-FR`, `ca-FR`, `oc-FR`, `sl-IT`, `fur-IT`, `ca-IT`, `oc-IT`, `ca-ES`, `eu-ES`, `gl-ES`, `bew-ID`, `km-VN`.
 
 <!-- regional-localization:end -->
+
+## Engine 1.56.0
+
+StarHermit Options owns Auto and Custom graphics. Auto uses timed GPU work on supported WebGPU devices and holds resolution through short hitches that downscaling cannot improve. The higher graphics levels use the engine's device-capped effect budgets.
 
 ## Engine 1.55.0
 

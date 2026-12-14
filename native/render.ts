@@ -46,16 +46,24 @@ export const LAYOUT = {
   liftY: 0.22,
 };
 const CAMERA = { fov: 30, dist: 10.4, height: 8.2, back: 4.6, lookZ: 0.45 };
-const columnX = (i: number): number => (i - 3.5) * (LAYOUT.cardW + LAYOUT.gapX);
+let columns = Rules.NUM_COLUMNS;
+let cellSlots = Rules.NUM_CELLS;
+const columnStep = LAYOUT.cardW + LAYOUT.gapX;
+const extraWidth = (): number => (columns - Rules.NUM_COLUMNS) * columnStep;
+const columnX = (i: number): number => (i - (columns - 1) / 2) * columnStep;
 function slotX(i: number, right: boolean): number {
   const step = LAYOUT.cardW + LAYOUT.gapX;
   return right ? 3.5 * step - i * step : -3.5 * step + i * step;
 }
+const tableZ = (): number => cellSlots > Rules.NUM_CELLS ? -0.05 : LAYOUT.colTopZ;
 /** World position for a logical location + stack depth. */
 export function locToWorld(loc: Loc, depth = 0): { x: number; y: number; z: number } {
-  if (loc.zone === "cell") return { x: slotX(loc.index, false), y: 0.02, z: LAYOUT.topRowZ };
-  if (loc.zone === "foundation") return { x: slotX(loc.index, true), y: 0.02, z: LAYOUT.topRowZ };
-  return { x: columnX(loc.index), y: 0.02 + depth * LAYOUT.stackRise, z: LAYOUT.colTopZ + depth * LAYOUT.stackDY };
+  const wideReserve = cellSlots > Rules.NUM_CELLS;
+  if (loc.zone === "cell") return { x: slotX(loc.index, false), y: 0.02, z: wideReserve ? -3.5 : LAYOUT.topRowZ };
+  if (loc.zone === "foundation") return wideReserve
+    ? { x: (1.5 - loc.index) * columnStep, y: 0.02, z: -1.78 }
+    : { x: slotX(loc.index, true), y: 0.02, z: LAYOUT.topRowZ };
+  return { x: columnX(loc.index), y: 0.02 + depth * LAYOUT.stackRise, z: tableZ() + depth * LAYOUT.stackDY };
 }
 function restPos(loc: Loc, depth: number): { x: number; y: number; z: number } {
   const p = locToWorld(loc, depth);
@@ -149,6 +157,7 @@ function envMat(color: Color | string, rough: number, metal: number, envI: numbe
 // ---------------------------------------------------------------- the desk
 interface Slot { mesh: Mesh; loc: Loc }
 let slotMeshes: Slot[] = [];
+let closedCellMarks: Group[] = [];
 function disposeTree(root: Object3D): void {
   const geos = new Set<BufferGeometry>(), mats = new Set<Material>();
   root.traverse((o) => {
@@ -166,6 +175,7 @@ function buildEnvironment(): void {
   grp.movable = false; // the desk, trim, cloth and slots never move (a theme or look change rebuilds the group)
   scene.add(grp);
   slotMeshes = [];
+  closedCellMarks = [];
   // Room: dark background with fog so the walnut surround fades out.
   const bg = new Color(theme.desk).multiplyScalar(0.28);
   scene.background = bg;
@@ -194,7 +204,8 @@ function buildEnvironment(): void {
   grp.add(surround);
 
   // Slate desk slab.
-  const desk = new Mesh(new BoxGeometry(11.4, 0.3, 9.6), envMat(theme.desk, 0.85, 0.05, 0.35, "slate", [3, 2.5]));
+  const extra = extraWidth();
+  const desk = new Mesh(new BoxGeometry(11.4 + extra, 0.3, 9.6), envMat(theme.desk, 0.85, 0.05, 0.35, "slate", [3, 2.5]));
   desk.position.y = -0.16;
   desk.receiveShadow = true;
   desk.castShadow = true;
@@ -202,8 +213,11 @@ function buildEnvironment(): void {
 
   // Brass trim strips framing the play area.
   const trimMat = envMat(theme.deskTrim, 0.3, 0.9, 1.1);
-  const trimH = new BoxGeometry(10.6, 0.045, 0.09), trimV = new BoxGeometry(0.09, 0.045, 8.4);
-  for (const [x, z, g] of [[0, -4.05, trimH], [0, 3.75, trimH], [-5.25, -0.15, trimV], [5.25, -0.15, trimV]] as const) {
+  const trimDepth = cellSlots > Rules.NUM_CELLS ? 0.45 : 0;
+  const trimH = new BoxGeometry(10.6 + extra, 0.045, 0.09), trimV = new BoxGeometry(0.09, 0.045, 8.4 + trimDepth);
+  const trimEdge = 5.25 + extra / 2;
+  const trimMiddle = -0.15 - trimDepth / 2;
+  for (const [x, z, g] of [[0, -4.05 - trimDepth, trimH], [0, 3.75, trimH], [-trimEdge, trimMiddle, trimV], [trimEdge, trimMiddle, trimV]] as const) {
     const m = new Mesh(g, trimMat);
     m.position.set(x, 0.012, z);
     m.castShadow = true;
@@ -211,17 +225,18 @@ function buildEnvironment(): void {
   }
 
   // Cloth inlay under the columns.
-  const cloth = new Mesh(new BoxGeometry(9.9, 0.02, 6.2), envMat(theme.cloth, 0.95, 0, 0.12, "felt", [3, 2]));
+  const cloth = new Mesh(new BoxGeometry(9.9 + extra, 0.02, 6.2), envMat(theme.cloth, 0.95, 0, 0.12, "felt", [3, 2]));
   cloth.position.set(0, 0.002, 0.6);
   cloth.receiveShadow = true;
   grp.add(cloth);
 
-  // Slot recesses: 4 cells + 4 foundations + 8 column guides.
+  // Slot recesses for the cells, foundations and tableau.
   const slotMat = envMat(theme.slot, 0.9, 0.1, 0.3);
   const slotFrameMat = envMat(theme.deskTrim, 0.38, 0.85, 1.0);
   const slotGeom = new BoxGeometry(LAYOUT.cardW + 0.1, 0.014, LAYOUT.cardH + 0.1);
   const frameGeom = new BoxGeometry(LAYOUT.cardW + 0.18, 0.01, LAYOUT.cardH + 0.18);
-  const addSlot = (x: number, z: number, loc: Loc): void => {
+  const addSlot = (loc: Loc): void => {
+    const { x, z } = locToWorld(loc);
     const frame = new Mesh(frameGeom, slotFrameMat);
     frame.position.set(x, 0.004, z);
     const inner = new Mesh(slotGeom, slotMat);
@@ -230,13 +245,27 @@ function buildEnvironment(): void {
     grp.add(frame, inner);
     slotMeshes.push({ mesh: inner, loc });
   };
-  for (let i = 0; i < 4; i++) {
-    addSlot(slotX(i, false), LAYOUT.topRowZ, { zone: "cell", index: i });
-    addSlot(slotX(i, true), LAYOUT.topRowZ, { zone: "foundation", index: i });
+  const markGeom = new BoxGeometry(0.73, 0.012, 0.06);
+  const markMat = new MeshBasicMaterial({ color: theme.deskTrim });
+  for (let i = 0; i < cellSlots; i++) {
+    const loc = { zone: "cell", index: i } as const;
+    addSlot(loc);
+    const { x, z } = locToWorld(loc);
+    const mark = new Group();
+    mark.position.set(x, 0.027, z);
+    for (const angle of [-Math.PI / 4, Math.PI / 4]) {
+      const bar = new Mesh(markGeom, markMat);
+      bar.rotation.y = angle;
+      mark.add(bar);
+    }
+    mark.visible = false;
+    grp.add(mark);
+    closedCellMarks.push(mark);
   }
-  for (let c = 0; c < 8; c++) {
+  for (let i = 0; i < 4; i++) addSlot({ zone: "foundation", index: i });
+  for (let c = 0; c < columns; c++) {
     const guide = new Mesh(slotGeom, slotMat);
-    guide.position.set(columnX(c), 0.008, LAYOUT.colTopZ);
+    guide.position.set(columnX(c), 0.008, tableZ());
     guide.receiveShadow = true;
     grp.add(guide);
     slotMeshes.push({ mesh: guide, loc: { zone: "tableau", index: c } });
@@ -364,8 +393,16 @@ export function syncState(next: State, instant: boolean): void {
   const prevMap = state ? locateCards(state) : new Map<number, { loc: Loc; depth: number }>();
   const nextMap = locateCards(next);
   state = next;
+  const layoutChanged = columns !== next.tableau.length || cellSlots !== next.cells.length;
+  columns = next.tableau.length;
+  cellSlots = next.cells.length;
   if (!look) return;
-  const inst = reducedMotion || instant;
+  if (layoutChanged) {
+    buildEnvironment();
+    fitCamera();
+  }
+  closedCellMarks.forEach((mark, i) => { mark.visible = i >= next.constraints.cellsAvailable; });
+  const inst = reducedMotion || instant || layoutChanged;
   for (const [cardId, dst] of nextMap) {
     let entry = cardMeshes.get(cardId);
     if (!entry) { entry = makeCard(cardId); cardMeshes.set(cardId, entry); entry.mesh.position.set(0, 0, 0); }
@@ -608,8 +645,8 @@ let shake: { base: Vector3 } | null = null;
 function fitCamera(): void {
   const aspect = view.width / Math.max(1, view.height);
   const tan = Math.tan((CAMERA.fov * Math.PI) / 360);
-  const vFit = 8.8 / (2 * tan);
-  const hFit = 10.7 / (2 * tan * aspect);
+  const vFit = (cellSlots > Rules.NUM_CELLS ? 9.75 : 8.8) / (2 * tan);
+  const hFit = (10.7 + extraWidth()) / (2 * tan * aspect);
   const t = Math.max(vFit, hFit) / CAMERA.dist;
   camera.position.set(0, CAMERA.height * t, CAMERA.back * t);
   camera.lookAt(0, 0, CAMERA.lookZ);
@@ -698,7 +735,7 @@ export function beginDrag(cardId: number): void {
   let depth0 = e ? e.depth : 0;
   if (e && e.loc && e.loc.zone === "tableau" && state) {
     const col = state.tableau[e.loc.index]!;
-    const runStart = col.length - Rules.orderedRunLength(col);
+    const runStart = col.length - Rules.orderedRunLength(col, state.constraints.build);
     if (depth0 >= runStart) { for (let d = depth0; d < col.length; d++) ids.add(col[d]!); }
     else { ids = new Set([col[col.length - 1]!]); depth0 = col.length - 1; }
   }

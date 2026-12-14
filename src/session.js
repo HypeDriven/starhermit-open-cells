@@ -1,6 +1,6 @@
 /*
  * Open Cells — session layer.
- * Owns the authoritative local session: validated commands, undo snapshots,
+ * Owns the authoritative local session: validated commands, undo and redo history,
  * replay log, elapsed-time accounting, hints (same legal-action API as play),
  * and lesson step tracking. No rendering, no DOM.
  * Browser: window.OCSession. Node: module.exports.
@@ -13,6 +13,8 @@
 
   var REPLAY_SCHEMA = 1;
   var MAX_UNDO = 500;
+  var AUTO_HINT_IDLE_MS = 15000;
+  var MAX_HINT_POSITIONS = 128;
 
   // options: { dealId, seed, constraints, par, mode, tableau, ranked, contentVersion }
   function createSession(options) {
@@ -31,7 +33,10 @@
       par: options.par || null,
       contentVersion: options.contentVersion || 1,
       sessionId: options.sessionId || makeSessionId(state),
-      undoStack: [],          // serialized prior states
+      undoStack: [],          // prior state and the command played from it
+      redoStack: [],          // undone commands, next at the end
+      hintIdleMs: 0,
+      hintedPositions: [],
       log: [],                // ordered applied commands (replay source)
       listeners: [],
       lesson: options.lesson || null,   // { def, stepIndex }
@@ -66,6 +71,42 @@
 
   function snapshotOf(session) { return R.serialize(session.state); }
 
+  function isLocation(loc) {
+    return loc && Number.isInteger(loc.index) && ['cell', 'tableau', 'foundation'].indexOf(loc.zone) >= 0;
+  }
+
+  function isHistoryCommand(cmd) {
+    return cmd && (cmd.type === 'auto' || (cmd.type === 'move' && isLocation(cmd.from) && isLocation(cmd.to)
+      && Number.isInteger(cmd.count) && cmd.count > 0));
+  }
+
+  function restoreHistory(session, undo, redo) {
+    if (Array.isArray(undo)) session.undoStack = undo.slice(-MAX_UNDO).filter(function (entry) {
+      return entry && typeof entry.state === 'string' && isHistoryCommand(entry.command);
+    });
+    if (Array.isArray(redo)) session.redoStack = redo.slice(-MAX_UNDO).filter(isHistoryCommand);
+  }
+
+  function rewind(session, count, id) {
+    if (session.state.constraints.noUndo) return false;
+    if (!Number.isInteger(count) || count < 1 || count > session.undoStack.length) return false;
+    const before = session.state;
+    const target = session.undoStack[session.undoStack.length - count];
+    let restored;
+    try { restored = R.deserialize(target.state); } catch { return false; }
+    if (restored.dealId !== before.dealId || restored.ruleset !== before.ruleset || restored.seed !== before.seed) return false;
+    for (let i = 0; i < count; i++) {
+      session.redoStack.push(session.undoStack.pop().command);
+      session.log.push({ id: id || null, type: 'undo' });
+    }
+    // Each ordinary undo restores its own prior snapshot. Restoring the final
+    // snapshot once gives the same board and accounting as those undo commands.
+    session.state = R.applyCommand(restored, { type: 'undo' });
+    session.hintIdleMs = 0;
+    emit(session, { type: 'undo' });
+    return true;
+  }
+
   // Execute a command through validation. Commands carry a client-generated id
   // so duplicate commits are rejected idempotently.
   function execute(session, cmd) {
@@ -74,6 +115,13 @@
       return { ok: false, reason: 'duplicate-command' };
     }
     var before = session.state;
+    var redoing = cmd.type === 'redo';
+    if (redoing) {
+      var undone = session.redoStack[session.redoStack.length - 1];
+      if (!undone || before.status !== 'active') return { ok: false, reason: 'nothing-to-redo' };
+      // The replay log records the actual move again, using the redo command's ID.
+      cmd = Object.assign({}, undone, { id: cmd.id });
+    }
 
     if (cmd.type === 'move' || cmd.type === 'auto') {
       var check = cmd.type === 'move'
@@ -82,6 +130,10 @@
           ? { ok: false, reason: 'nothing-to-collect', message: 'No card is safe to collect right now.' }
           : { ok: true });
       if (!check.ok) {
+        if (redoing) {
+          session.redoStack.length = 0;
+          return { ok: false, reason: check.reason };
+        }
         session.state = R.applyCommand(before, cmd); // counts the invalid attempt, bumps turn
         // Invalid attempts stay in the log so replays reproduce them exactly.
         session.log.push({ id: cmd.id || null, type: 'invalid', reason: check.reason });
@@ -89,28 +141,29 @@
         emit(session, { type: 'invalid', reason: check.reason, message: check.message });
         return { ok: false, reason: check.reason, message: check.message };
       }
-      session.undoStack.push(snapshotOf(session));
+      var action = { type: cmd.type, from: cmd.from, to: cmd.to, count: cmd.count || 1 };
+      session.undoStack.push({ state: snapshotOf(session), command: action });
       if (session.undoStack.length > MAX_UNDO) session.undoStack.shift();
+      if (redoing) session.redoStack.pop();
+      else session.redoStack.length = 0;
       session.state = R.applyCommand(before, cmd);
-      session.log.push({ id: cmd.id || null, type: cmd.type, from: cmd.from, to: cmd.to, count: cmd.count || 1 });
+      session.hintIdleMs = 0;
+      session.log.push(Object.assign({ id: cmd.id || null }, action));
       session.lastInvalid = null;
-      emit(session, { type: 'move', command: cmd });
+      emit(session, { type: 'move', command: cmd, redone: redoing });
       checkTerminal(session);
-      checkLesson(session, cmd, before);
+      if (!redoing) checkLesson(session, cmd, before);
       return { ok: true };
     }
 
     if (cmd.type === 'undo') {
-      if (session.undoStack.length === 0) {
+      if (before.constraints.noUndo) return { ok: false, reason: 'undo-disabled' };
+      if (!rewind(session, 1, cmd.id)) {
+        session.undoStack.length = 0;
         session.lastInvalid = { reason: 'nothing-to-undo', message: 'Nothing to undo.' };
         emit(session, { type: 'invalid', reason: 'nothing-to-undo', message: 'Nothing to undo.' });
         return { ok: false, reason: 'nothing-to-undo' };
       }
-      var prev = session.undoStack.pop();
-      session.state = R.deserialize(prev);
-      session.state = R.applyCommand(session.state, { type: 'undo' }); // counts the undo
-      session.log.push({ id: cmd.id || null, type: 'undo' });
-      emit(session, { type: 'undo' });
       return { ok: true };
     }
 
@@ -171,6 +224,30 @@
     return ranked.length ? ranked[0] : null;
   }
 
+  function rememberHint(session) {
+    var s = session.state;
+    var position = JSON.stringify([s.cells, s.foundations, s.tableau]);
+    if (session.hintedPositions.indexOf(position) >= 0) return false;
+    session.hintedPositions.push(position);
+    if (session.hintedPositions.length > MAX_HINT_POSITIONS) session.hintedPositions.shift();
+    return true;
+  }
+
+  function restoreHintHistory(session, positions) {
+    if (!Array.isArray(positions)) return;
+    session.hintedPositions = positions.slice(-MAX_HINT_POSITIONS).filter(function (position) {
+      return typeof position === 'string' && position.length <= 300;
+    });
+  }
+
+  /** A null action still produces a one-time prompt to undo or restart a dead position. */
+  function automaticHint(session, elapsedMs) {
+    if (session.lesson || session.state.status !== 'active' || session.hintIdleMs >= AUTO_HINT_IDLE_MS) return null;
+    session.hintIdleMs += elapsedMs;
+    if (session.hintIdleMs < AUTO_HINT_IDLE_MS || !rememberHint(session)) return null;
+    return { action: hint(session) };
+  }
+
   function score(session) { return R.scoreBreakdown(session.state, session.par); }
 
   // Replay envelope: schema, version, seed, initial hash, ordered commands,
@@ -222,6 +299,7 @@
       for (var i = 0; i < envelope.commands.length; i++) {
         var c = envelope.commands[i];
         if (c.type === 'undo') {
+          if (s.constraints.noUndo) { mismatches.push({ index: i, reason: 'undo-disabled' }); break; }
           if (stack.length === 0) { mismatches.push({ index: i, reason: 'undo-underflow' }); break; }
           s = stack.pop();
           s = R.applyCommand(s, { type: 'undo' });
@@ -252,7 +330,12 @@
     execute: execute,
     on: on,
     snapshotOf: snapshotOf,
+    restoreHistory: restoreHistory,
+    rewind: rewind,
     hint: hint,
+    automaticHint: automaticHint,
+    rememberHint: rememberHint,
+    restoreHintHistory: restoreHintHistory,
     score: score,
     lessonState: lessonState,
     exportReplay: exportReplay,

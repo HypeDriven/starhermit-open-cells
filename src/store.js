@@ -33,15 +33,65 @@
   function clone(x) { return JSON.parse(JSON.stringify(x)); }
   function obj(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : null; }
 
+  const RATE_RULES = ['standard', 'three-cell', 'two-cell', 'bakers', 'seahaven', 'eight-off'];
+  const RATE_DEVICE = /^d-[a-z0-9]{1,32}-[a-z0-9]{1,32}$/;
+  function rateRules(constraints) {
+    if (constraints.layout === 'seahaven' || constraints.layout === 'eight-off') return constraints.layout;
+    if (constraints.build === 'same-suit') return 'bakers';
+    if (constraints.cellsAvailable === 3) return 'three-cell';
+    if (constraints.cellsAvailable === 2) return 'two-cell';
+    return 'standard';
+  }
+
+  function mergeRateCounters(a, b) {
+    const result = {};
+    for (const sources of [obj(a), obj(b)]) {
+      for (const [device, record] of Object.entries(sources || {})) {
+        if (!RATE_DEVICE.test(device) || !obj(record)) continue;
+        for (const rules of RATE_RULES) {
+          const counter = record[rules];
+          if (!counter || !Number.isSafeInteger(counter.played) || !Number.isSafeInteger(counter.wins) ||
+              counter.played < 1 || counter.wins < 0 || counter.wins > counter.played) continue;
+          const deviceStats = result[device] || (result[device] = {});
+          const previous = deviceStats[rules] || { played: 0, wins: 0 };
+          deviceStats[rules] = { played: Math.max(previous.played, counter.played), wins: Math.max(previous.wins, counter.wins) };
+        }
+      }
+    }
+    return result;
+  }
+
+  function recordFinishedDeal(save, device, rules, won) {
+    if (!RATE_DEVICE.test(device) || !RATE_RULES.includes(rules)) return;
+    const deviceStats = save.rateCounters[device] || (save.rateCounters[device] = {});
+    const counter = deviceStats[rules] || (deviceStats[rules] = { played: 0, wins: 0 });
+    counter.played++;
+    if (won) counter.wins++;
+  }
+
+  function winRecord(save, rules) {
+    const total = { played: 0, wins: 0 };
+    for (const deviceStats of Object.values(save.rateCounters)) {
+      const counter = deviceStats[rules];
+      if (!counter) continue;
+      total.played += counter.played;
+      total.wins += counter.wins;
+    }
+    return total;
+  }
+
   function emptySave() {
     return {
       version: SAVE_VERSION,
       journey: {},            // stageId -> { stars, bestScore, bestMoves, completedAt }
       lessons: {},            // lessonId -> { completedAt }
       dailies: {},            // iso date -> { score, won, completedAt }
+      dailyTasks: {},         // date and task id -> true
+      numberedWins: {},       // completed catalog number -> true
       dailyStreak: { count: 0, lastDate: null },
       achievements: {},       // key -> unlockedAt (ISO)
       totals: { foundations: 0, wins: 0, played: 0 },
+      rateCounters: {},        // device-local monotonic counters, merged per device and rules
       lastSnapshot: null,     // serialized resumable session
       updatedAt: null
     };
@@ -65,9 +115,12 @@
     doc = clone(doc);
     if (doc.version !== SAVE_VERSION) doc = migrateSave(doc);
     var out = Object.assign(emptySave(), doc);
-    ['journey', 'lessons', 'dailies', 'achievements'].forEach(function (k) { out[k] = obj(out[k]) || {}; });
+    ['journey', 'lessons', 'dailies', 'achievements', 'numberedWins'].forEach(function (k) { out[k] = obj(out[k]) || {}; });
+    out.dailyTasks = Object.fromEntries(Object.entries(obj(out.dailyTasks) || {}).filter(([id, done]) =>
+      done === true && /^daily-\d{4}-\d{2}-\d{2}-task-(move-par|clock|two-cells|no-collect|no-undo)$/.test(id)));
     out.dailyStreak = Object.assign({ count: 0, lastDate: null }, obj(out.dailyStreak) || {});
     out.totals = Object.assign({ foundations: 0, wins: 0, played: 0 }, obj(out.totals) || {});
+    out.rateCounters = mergeRateCounters(out.rateCounters, null);
     return out;
   }
 
@@ -97,6 +150,10 @@
       var x = a.dailies[d], y = b.dailies[d];
       out.dailies[d] = !x ? y : !y ? x : ((y.score || 0) > (x.score || 0) ? y : x);
     });
+    Object.keys(a.numberedWins).concat(Object.keys(b.numberedWins)).forEach(function (number) {
+      if (a.numberedWins[number] === true || b.numberedWins[number] === true) out.numberedWins[number] = true;
+    });
+    out.dailyTasks = { ...a.dailyTasks, ...b.dailyTasks };
     var sa = a.dailyStreak || {}, sb = b.dailyStreak || {};
     out.dailyStreak = String(sa.lastDate || '') === String(sb.lastDate || '')
       ? { count: Math.max(sa.count || 0, sb.count || 0), lastDate: sa.lastDate || sb.lastDate || null }
@@ -107,6 +164,7 @@
     ['foundations', 'wins', 'played'].forEach(function (k) {
       out.totals[k] = Math.max((a.totals && a.totals[k]) || 0, (b.totals && b.totals[k]) || 0);
     });
+    out.rateCounters = mergeRateCounters(a.rateCounters, b.rateCounters);
     out.lastSnapshot = b.lastSnapshot || a.lastSnapshot || null;
     out.updatedAt = String(a.updatedAt || '') > String(b.updatedAt || '') ? a.updatedAt : b.updatedAt;
     return out;
@@ -199,14 +257,16 @@
   // ---------------------------------------------------------------- options
   var PALETTES = ['standard', 'deuteranopia', 'tritanopia'];
   var THEME_IDS = ['brass-slate', 'verdigris', 'night-ink', 'parchment', 'contrast'];
-  var DEFAULT_OPTIONS = { theme: 'brass-slate', leftHanded: false, holdToDrag: false, haptics: true, colorPalette: 'standard', tutorialComplete: false };
+  var DEFAULT_OPTIONS = { theme: 'brass-slate', leftHanded: false, holdToDrag: false, haptics: true, autoHint: true, colorPalette: 'standard', tutorialComplete: false, practiceWinnableOnly: false, practiceShuffle: 'medium', practiceBuild: 'alternating' };
   var OPTION_KEYS = Object.keys(DEFAULT_OPTIONS);
   /** The valid option values in raw (others left out). */
   function pickOptions(raw) {
     var r = obj(raw) || {}, out = {};
-    ['leftHanded', 'holdToDrag', 'haptics', 'tutorialComplete'].forEach(function (k) { if (typeof r[k] === 'boolean') out[k] = r[k]; });
+    ['leftHanded', 'holdToDrag', 'haptics', 'autoHint', 'tutorialComplete', 'practiceWinnableOnly'].forEach(function (k) { if (typeof r[k] === 'boolean') out[k] = r[k]; });
     if (PALETTES.indexOf(r.colorPalette) >= 0) out.colorPalette = r.colorPalette;
     if (THEME_IDS.indexOf(r.theme) >= 0) out.theme = r.theme;
+    if (['easy', 'medium', 'hard'].indexOf(r.practiceShuffle) >= 0) out.practiceShuffle = r.practiceShuffle;
+    if (['alternating', 'same-suit', 'seahaven', 'eight-off'].indexOf(r.practiceBuild) >= 0) out.practiceBuild = r.practiceBuild;
     return out;
   }
   // Every key the browser build wrote to the account's settings KV (platform.js
@@ -217,6 +277,7 @@
   return {
     SAVE_VERSION: SAVE_VERSION, CLOUD_KIND: CLOUD_KIND,
     emptySave: emptySave, adoptSave: adoptSave, migrateSave: migrateSave, mergeSaves: mergeSaves,
+    rateRules: rateRules, recordFinishedDeal: recordFinishedDeal, winRecord: winRecord,
     emptyBoards: emptyBoards, addEntry: addEntry, mergeBoards: mergeBoards,
     normalize: normalize, mergeData: mergeData, same: same, readForeign: readForeign, checksum: checksum,
     PALETTES: PALETTES, THEME_IDS: THEME_IDS, DEFAULT_OPTIONS: DEFAULT_OPTIONS, OPTION_KEYS: OPTION_KEYS,

@@ -1,0 +1,61 @@
+# Seahaven Towers -> move from the tenth column -> restart -> return to Classic.
+# viewport 390x844@3
+until 600 Daily Deal
+frames 12
+touch =Modes
+until 120 Choose a mode
+frames 12
+swipe 50% 81% 50% 35% 18
+frames 18
+touch =Open Practice
+until 120 Shuffle strength
+frames 12
+touch =Seahaven Towers
+frames 12
+save seahaven-selected
+touch =Winnable only
+frames 12
+touch =Deal: Strict
+until 300 Only a king can fill an empty column.
+until 120 column 10, card 5 of 5
+expect , cell 2
+expect , cell 3
+frames 30
+save seahaven-opening
+touch column 10, card 5 of 5
+frames 8
+touch =Empty cell 1
+until 120 1 moves
+until 120 column 10, card 4 of 4
+frames 24
+save seahaven-column-ten
+touch =Pause
+until 120 Seahaven Towers
+expect Winnable deal
+frames 12
+touch =Restart deal
+until 300 column 10, card 5 of 5
+until 120 0 moves
+frames 30
+save seahaven-restart
+touch =Pause
+until 120 Seahaven Towers
+frames 12
+touch =Leave deal
+until 120 Modes
+frames 12
+touch =Modes
+until 120 Choose a mode
+frames 12
+swipe 50% 81% 50% 35% 18
+frames 18
+touch =Open Practice
+until 120 Shuffle strength
+frames 12
+touch =Classic
+frames 12
+touch =Deal: Standard
+until 300 Empty cell 2
+until 120 column 8, card 6 of 6
+frames 30
+save classic-restored

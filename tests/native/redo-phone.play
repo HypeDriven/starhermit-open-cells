@@ -1,0 +1,55 @@
+# Move into a cell, undo, resume from the title, redo and then branch.
+# viewport 390x844@3
+until 600 Daily Deal
+frames 12
+touch =Play
+until 300 column 1, card 7 of 7
+frames 25
+touch column 1, card 7 of 7
+frames 8
+touch =Empty cell 1
+until 120 1 moves
+until 120 column 1, card 6 of 6
+frames 24
+save redo-first-move
+touch =Undo
+until 120 0 moves
+until 120 Empty cell 1
+frames 24
+save redo-available
+touch =Pause
+until 120 Resume
+frames 12
+touch =Leave deal
+until 120 Continue
+frames 12
+touch =Continue
+until 120 Empty cell 1
+frames 12
+touch =Redo
+until 120 1 moves
+until 120 column 1, card 6 of 6
+frames 24
+save redo-resumed
+touch =Undo
+until 120 0 moves
+frames 12
+key KeyY 6
+until 120 1 moves
+until 120 column 1, card 6 of 6
+frames 12
+save redo-keyboard
+touch =Undo
+until 120 0 moves
+frames 12
+touch column 2, card 7 of 7
+frames 8
+touch =Empty cell 1
+until 120 column 2, card 6 of 6
+frames 24
+key KeyY 6
+frames 24
+expect 1 moves
+expect column 1, card 7 of 7
+expect column 2, card 6 of 6
+save redo-branch

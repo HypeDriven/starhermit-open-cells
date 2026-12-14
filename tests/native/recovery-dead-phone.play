@@ -1,0 +1,53 @@
+# viewport 390x844@3
+until 600 Daily Deal
+frames 12
+touch =Numbered Deals
+until 120 Next deal
+frames 12
+touch =Next deal
+frames 12
+touch =Deal
+until 300 #2
+frames 24
+touch =four of diamonds, column 6, card 6 of 6
+frames 8
+touch =Empty cell 1
+until 120 =1 moves
+frames 20
+touch =eight of hearts, column 2, card 7 of 7
+frames 8
+touch =Empty cell 2
+until 120 =2 moves
+frames 20
+touch =queen of diamonds, column 2, card 6 of 6
+frames 8
+touch =Empty cell 3
+until 120 =3 moves
+frames 20
+touch =queen of spades, column 6, card 5 of 5
+frames 8
+touch =Empty cell 4
+until 120 =4 moves
+frames 20
+touch =two of diamonds, column 2, card 5 of 5
+frames 8
+touch =three of clubs, column 6, card 4 of 4
+until 120 =5 moves
+frames 20
+touch =seven of diamonds, column 7, card 6 of 6
+frames 8
+touch =eight of spades, column 4, card 7 of 7
+until 120 =6 moves
+frames 20
+save recovery-dead-board
+touch =Pause
+until 120 Find a solution
+frames 12
+touch =Find a solution
+until 4800 Rewind 3 moves
+frames 16
+save recovery-offer
+touch =Rewind 3 moves
+until 300 =3 moves
+frames 30
+save recovery-rewound

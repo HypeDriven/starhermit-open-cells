@@ -40,14 +40,14 @@ import { frame } from "starhermit:engine";
 import { bindings, requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { Content, Rules, Sess, Store, type Achievement, type BoardEntry, type Constraints, type Loc, type Stage } from "./classic.ts";
-import { FOUNDATION_WORDS, N, S, T, cardWords, fmtDuration, fmtTime } from "./i18n.ts";
+import { Content, Rules, Sess, Store, type Achievement, type BoardEntry, type Constraints, type Loc, type PracticeShuffle, type PracticeTable, type RateRules, type Stage } from "./classic.ts";
+import { FOUNDATION_WORDS, N, S, T, cardWords, dailyTaskLabel, fmtDuration, fmtTime } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
-  actions, app, askConcede, askRestart, closeAll, closeTop, confirmYes, dailyInfo, doAuto, doHint, doMenu, doPause, doSettle, doUndo, fresh,
+  actions, app, askConcede, askRestart, closeAll, closeTop, confirmYes, dailyInfo, doAuto, doHint, doMenu, doPause, doRedo, doSettle, doUndo, findSolution, fresh,
   hudRects, later, leaderboardLine, leaveToTitle, lessonText, nextAfterResults, objectiveText, openScreen, resumeGame, retryDeal, rollSeed,
-  startChallenge, startChase, startDaily, startJourney, startLesson, startPractice, top, view, cursorWords, type Screen,
+  rewindSolution, startChallenge, startChase, startDaily, startDailyTask, startJourney, startLesson, startNumbered, startPractice, stopSolution, top, view, watchSolution, cursorWords, type Screen,
 } from "./main.ts";
 import { token } from "./style.ts";
 
@@ -62,13 +62,14 @@ const lastSize = new Map<string, number>();
 function textWidth(text: string, style: string, kind?: "button" | "heading"): number {
   return ui.measureText(text, { ...(kind ? { kind } : {}), style: [style] }).width / ui.preferences().scale;
 }
-interface Btn { id: string; text: string; style?: string; act: () => void; disabled?: boolean; name?: string; kbd?: string; pill?: string }
+interface Btn { id: string; text: string; style?: string; act: () => void; disabled?: boolean; selected?: boolean; name?: string; kbd?: string; pill?: string }
 const buttonWidth = (text: string, style: string): number => textWidth(text, style, "button") + 4;
 /** A button `width` wide (null: its text's); a label too long for it wraps inside; `kbd` / `pill` draw the old <kbd> and count pill. */
 function button(b: Btn, width: number | null = null): void {
   const style = b.style ?? "btn";
   const opts: ui.ButtonOptions = {};
   if (b.disabled) opts.disabled = true;
+  if (b.selected !== undefined) opts.selected = b.selected;
   const s: ui.Style = width != null ? { width } : {};
   if (b.kbd || b.pill) {
     opts.content = () => ui.row(`${b.id}-face`, () => {
@@ -146,7 +147,8 @@ export function keysFor(action: string): string {
 function playScreen(L: Layout): void {
   const f = frame(), sc = L.sc, sa = f.safeArea;
   const s = app.session;
-  const live = !app.screens.length;
+  const preview = app.preview;
+  const live = !app.screens.length && !preview;
   const ox = sa.left, oy = sa.top; // window px of the logical origin
   const barH = 50;
   const portrait = !L.wide && !L.landscape;
@@ -187,26 +189,39 @@ function playScreen(L: Layout): void {
       };
       chip("hud-player", name, "status");
       chip("hud-sync", syncText, sync === "synced" ? "status-ok" : sync === "offline" ? "status-err" : "status-dim");
-      chip("hud-deal", app.config && s ? app.config.dealId : "", "status");
+      const cfg = app.config;
+      const deal = cfg?.dailyTask ? dailyTaskLabel(cfg.dailyTask) : cfg?.dealId;
+      chip("hud-deal", preview ? T("Solution preview") : s ? deal ?? "" : "", "status");
       ui.spacer();
-      button({ id: "btn-menu", text: T("Menu"), style: "btn-quiet", act: doMenu, disabled: !live });
-      button({ id: "btn-pause", text: T("Pause"), act: doPause, disabled: !live || !s || app.phase !== "active" });
+      if (preview) {
+        if (L.wide) button({ id: "stop-solution", text: T("Back"), act: stopSolution });
+      }
+      else {
+        button({ id: "btn-menu", text: T("Menu"), style: "btn-quiet", act: doMenu, disabled: !live });
+        button({ id: "btn-pause", text: T("Pause"), act: doPause, disabled: !live || !s || app.phase !== "active" });
+      }
     }, { style: "topbar", width: L.lw, height: barH, spacing: 16, align: "center" });
   });
   rect(bar);
 
   // ---- tray (compact)
   if (!L.wide) {
-    let items: Btn[] = [
-      { id: "tray-undo", text: T("Undo"), style: "btn-tray", act: doUndo, disabled: !live },
+    const items: Btn[] = preview ? [{ id: "tray-stop-solution", text: T("Back"), style: "btn-tray", act: stopSolution }] : [
+      { id: "tray-undo", text: T("Undo"), style: "btn-tray", act: doUndo, disabled: !live || s?.state.constraints.noUndo },
+      { id: "tray-redo", text: T("Redo"), style: "btn-tray", act: doRedo, disabled: !live || app.phase !== "active" || !s?.redoStack.length },
       { id: "tray-hint", text: T("Hint"), style: "btn-tray", act: doHint, disabled: !live },
-      { id: "tray-auto", text: T("Collect"), style: "btn-tray", act: doAuto, disabled: !live },
+      { id: "tray-auto", text: T("Collect"), style: "btn-tray", act: doAuto, disabled: !live || s?.state.constraints.noAuto },
       { id: "tray-pause", text: T("Pause"), style: "btn-tray", act: doPause, disabled: !live || !s || app.phase !== "active" },
     ];
-    if (platform.options.leftHanded) items = items.reverse();
-    const bw = (L.lw - 16 - 3 * 8) / 4;
+    if (platform.options.leftHanded) items.reverse();
+    const gap = 8;
+    const available = Math.max(44, L.lw - 16);
+    const widths = items.map((b) => Math.min(available, Math.max(44, buttonWidth(b.text, "btn-tray"))));
+    const required = widths.reduce((sum, width) => sum + width, (items.length - 1) * gap);
+    const extra = Math.max(0, available - required) / items.length;
     const tray = ui.place("tray", { anchor: "bottom-start", x: 0, y: 0 }, () => {
-      ui.row("tray-row", () => { for (const b of items) button(b, bw); }, { style: "tray", width: L.lw, spacing: 8 });
+      ui.row("tray-row", () => items.forEach((b, i) => button(b, widths[i]! + extra)),
+        { style: "tray", width: L.lw, wrap: true, gap, justify: "center" });
     });
     rect(tray);
     lastSize.set("tray", tray.height / sc);
@@ -248,10 +263,10 @@ interface Hud { objective: string; progress: string; moves: string; time: string
 function hud(): Hud {
   const s = app.session;
   if (!s) return { objective: objectiveText(), progress: T("{n} / 52 home", { n: 0 }), moves: T("{n} moves", { n: 0 }), time: "0:00", score: "0", undo: "0", lesson: "" };
-  const st = s.state;
+  const st = app.preview?.state ?? s.state;
   const home = st.foundations.reduce((n, f) => n + f.length, 0);
   return {
-    objective: objectiveText(),
+    objective: app.preview ? T("Solution preview") : objectiveText(),
     progress: T("{n} / 52 home", { n: home }),
     moves: st.constraints.moveLimit ? T("{n} moves / {max}", { n: st.moves, max: st.constraints.moveLimit }) : T("{n} moves", { n: st.moves }),
     time: fmtTime(st.elapsedMs) + (st.constraints.timeLimitMs ? ` / ${fmtTime(st.constraints.timeLimitMs)}` : ""),
@@ -264,13 +279,18 @@ function hud(): Hud {
 function leftRail(w: number, small: boolean): void {
   const h = hud();
   const cls = small ? "text-small" : "text";
+  const showProgress = (): void => {
+    heading("rail-heading", T("Progress").toUpperCase(), w);
+    para(h.progress, w, cls, "hud-progress");
+    para(h.moves, w, cls, "hud-moves");
+    para(h.time, w, cls, "hud-time");
+    para(`${T("Score")} ${h.score}`, w, cls, "hud-score");
+  };
+  const progressFirst = small && app.session?.state.constraints.layout;
+  if (progressFirst) showProgress();
   heading("rail-heading", T("Objective").toUpperCase(), w);
   para(h.objective, w, cls, "hud-objective");
-  heading("rail-heading", T("Progress").toUpperCase(), w);
-  para(h.progress, w, cls, "hud-progress");
-  para(h.moves, w, cls, "hud-moves");
-  para(h.time, w, cls, "hud-time");
-  para(`${T("Score")} ${h.score}`, w, cls, "hud-score");
+  if (!progressFirst) showProgress();
   if (h.lesson) ui.column("lesson-banner", () => para(h.lesson, w - 24, "text-small", "hud-lesson"), { style: "lesson-banner", width: w });
 }
 /** Compact portrait: the rail as a wrapping strip (OBJECTIVE … PROGRESS 0 / 52 home · moves · time · score). */
@@ -300,9 +320,10 @@ function rightRail(w: number, live: boolean): void {
   const playing = live && !!app.session && app.phase === "active";
   heading("rail-heading", T("Actions").toUpperCase(), w);
   const list: Btn[] = [
-    { id: "btn-undo", text: T("Undo"), name: T("Undo"), kbd: keyOf("undo"), pill: h.undo, style: "btn-rail", act: doUndo, disabled: !playing },
+    { id: "btn-undo", text: T("Undo"), name: T("Undo"), kbd: keyOf("undo"), pill: h.undo, style: "btn-rail", act: doUndo, disabled: !playing || app.session?.state.constraints.noUndo },
+    { id: "btn-redo", text: T("Redo"), kbd: keyOf("redo"), style: "btn-rail", act: doRedo, disabled: !playing || !app.session?.redoStack.length },
     { id: "btn-hint", text: T("Hint"), kbd: keyOf("hint"), style: "btn-rail", act: doHint, disabled: !playing },
-    { id: "btn-auto", text: T("Collect"), kbd: keyOf("auto"), style: "btn-rail", act: doAuto, disabled: !playing },
+    { id: "btn-auto", text: T("Collect"), kbd: keyOf("auto"), style: "btn-rail", act: doAuto, disabled: !playing || app.session?.state.constraints.noAuto },
     { id: "btn-skip-anim", text: T("Settle"), style: "btn-rail", act: doSettle, disabled: !live },
     { id: "btn-restart", text: T("Restart"), style: "btn-rail", act: askRestart, disabled: !playing },
     { id: "btn-concede", text: T("Concede"), style: "btn-quiet", act: askConcede, disabled: !playing },
@@ -315,13 +336,19 @@ const FW = FOUNDATION_WORDS;
 function boardTargets(): void {
   const s = app.session;
   if (!s || app.screens.length) return;
-  const st = s.state;
+  const st = app.preview?.state ?? s.state;
   const target = (name: string, loc: Loc, depth: number, covered: boolean): void => {
     const r = render.screenRect(loc, depth, covered);
     if (r && r.width > 0 && r.height > 0) ui.target(name, r, { role: "button" });
   };
-  for (let i = 0; i < Rules.NUM_CELLS; i++) {
-    if (i >= st.constraints.cellsAvailable) continue;
+  for (let i = 0; i < st.cells.length; i++) {
+    if (i >= st.constraints.cellsAvailable) {
+      const r = render.screenRect({ zone: "cell", index: i }, 0, false);
+      if (r && r.width > 0 && r.height > 0) {
+        ui.target(`${T("cell {n}", { n: i + 1 })} — ${T("That cell is not available in this deal.")}`, r, { role: "label" });
+      }
+      continue;
+    }
     const id = st.cells[i];
     target(id == null ? T("Empty cell {n}", { n: i + 1 }) : `${cardWords(id)}, ${T("cell {n}", { n: i + 1 })}`, { zone: "cell", index: i }, 0, false);
   }
@@ -330,7 +357,7 @@ function boardTargets(): void {
     target(pile.length ? `${cardWords(pile[pile.length - 1]!)}, ${T(FW[f]!)}` : T("{foundation}, empty", { foundation: T(FW[f]!) }),
       { zone: "foundation", index: f }, pile.length ? pile.length - 1 : 0, false);
   }
-  for (let c = 0; c < 8; c++) {
+  for (let c = 0; c < st.tableau.length; c++) {
     const col = st.tableau[c]!;
     if (!col.length) { target(T("Empty column {n}", { n: c + 1 }), { zone: "tableau", index: c }, 0, false); continue; }
     col.forEach((id, d) => target(`${cardWords(id)}, ${T("column {c}, card {n} of {total}", { c: c + 1, n: d + 1, total: col.length })}`,
@@ -362,10 +389,13 @@ function screenTitle(s: Screen): string {
     case "stage-setup": return T("Stage {n} — {title}", { n: s.stage!.n, title: T(s.stage!.title) });
     case "learn": return T("Learn");
     case "practice-setup": return T("Practice");
+    case "numbered-setup": return T("Numbered Deals");
     case "challenge-setup": return T("Challenge");
     case "daily-setup": return T("Daily Deal");
+    case "daily-calendar": return T("Daily calendar");
     case "chase-setup": return T("Score Chase");
     case "pause": return T("Paused");
+    case "solution": return T("Find a solution");
     case "settings": return T("Settings");
     case "help": return T("How to play");
     case "boards": return T("Scores & achievements");
@@ -416,10 +446,13 @@ function build(s: Screen, w: number, L: Layout): void {
     case "stage-setup": stageScreen(s.stage!, w); break;
     case "learn": learnScreen(w); break;
     case "practice-setup": practiceScreen(w); break;
+    case "numbered-setup": numberedScreen(w); break;
     case "challenge-setup": challengeScreen(w); break;
     case "daily-setup": dailyScreen(w); break;
+    case "daily-calendar": dailyCalendar(s, w); break;
     case "chase-setup": chaseScreen(w); break;
     case "pause": pauseScreen(w); break;
+    case "solution": solutionScreen(w); break;
     case "settings": settingsScreen(w); break;
     case "help": helpScreen(w); break;
     case "boards": boardsScreen(w); break;
@@ -441,6 +474,7 @@ function titleScreen(w: number): void {
   flow("title-row", [
     { id: "btn-daily", text: T("Daily Deal"), act: () => { closeAll(); openScreen({ name: "daily-setup", daily: dailyInfo() }); } },
     { id: "btn-journey", text: T("Journey"), act: () => openScreen({ name: "journey" }) },
+    { id: "btn-numbered", text: T("Numbered Deals"), act: () => actions.mode("numbered") },
     { id: "btn-modes", text: T("Modes"), act: () => openScreen({ name: "modes" }) },
   ], w);
   flow("title-row2", [
@@ -464,6 +498,7 @@ const MODE_CARDS = [
   { id: "journey", title: N("Journey"), desc: N("Forty authored stages. New constraints arrive one at a time, with mastery checks."), duration: N("5–10 min"), ranked: true },
   { id: "daily", title: N("Daily"), desc: N("One shared deal per UTC day. Same seed for everyone."), duration: N("~8 min"), ranked: true },
   { id: "practice", title: N("Practice"), desc: N("Pick a difficulty. Free undo, restart any time, never ranked."), duration: N("any length"), ranked: false },
+  { id: "numbered", title: N("Numbered Deals"), desc: N("Browse deals and replay your wins."), duration: N("any length"), ranked: false },
   { id: "challenge", title: N("Challenge"), desc: N("Constrained deals: move limits, clocks, fewer cells."), duration: N("5–10 min"), ranked: true },
   { id: "chase", title: N("Score Chase"), desc: N("Seeded deals compared on the boards. Validate your replay, climb the list."), duration: N("~8 min"), ranked: true },
 ];
@@ -550,12 +585,58 @@ function learnScreen(w: number): void {
       { id: `btn-lesson-${i}`, text: done ? T("Replay") : T("Start"), name: `${done ? T("Replay") : T("Start")}: ${T(ls.title)}`, act: () => startLesson(ls) });
   });
 }
+const SHUFFLE_CHOICES: [PracticeShuffle, string, string][] = [
+  ["easy", N("Easy"), N("Easy shuffle")],
+  ["medium", N("Medium"), N("Medium shuffle")],
+  ["hard", N("Hard"), N("Hard shuffle")],
+];
+const TABLE_NAMES: Record<PracticeTable, string> = {
+  alternating: N("Classic"), "same-suit": N("Baker's Game"), seahaven: N("Seahaven Towers"), "eight-off": N("Eight Off"),
+};
 function practiceScreen(w: number): void {
+  const eightOff = platform.options.practiceBuild === "eight-off";
   para(T("Practice is never ranked. Undo is free; restart any time."), w);
-  Content.PRACTICE_DIFFICULTIES.forEach((d, i) => {
-    lessonRow(`practice-${i}`, w, null, T(d.title), `${T(d.description)} (${constraintSummary(d.constraints)})`,
+  flow("practice-build", (Object.keys(TABLE_NAMES) as PracticeTable[]).map((table) => {
+    const selected = platform.options.practiceBuild === table;
+    return { id: `practice-table-${table}`, text: T(TABLE_NAMES[table]), selected,
+      style: selected ? "btn-primary" : "btn", act: () => platform.setOption("practiceBuild", table) };
+  }), w);
+  if (eightOff) para(T("Eight cells, four occupied at the start."), w, "dim-small");
+  toggle("practice-winnable", N("Winnable only"), N("Deal from layouts with a verified solution."),
+    platform.options.practiceWinnableOnly, w, (on) => platform.setOption("practiceWinnableOnly", on));
+  heading("group-h3", T("Shuffle strength"), w);
+  flow("practice-shuffle", SHUFFLE_CHOICES.map(([strength, label, name]) => ({
+    id: `practice-shuffle-${strength}`, text: T(label), name: T(name),
+    selected: platform.options.practiceShuffle === strength,
+    style: platform.options.practiceShuffle === strength ? "btn-primary" : "btn",
+    act: () => platform.setOption("practiceShuffle", strength),
+  })), w);
+  const difficulties = eightOff ? Content.PRACTICE_DIFFICULTIES.filter((d) => d.id !== "relaxed") : Content.PRACTICE_DIFFICULTIES;
+  difficulties.forEach((d, i) => {
+    const description = eightOff ? constraintSummary({ ...d.constraints, cellsAvailable: 8 })
+      : `${T(d.description)} (${constraintSummary(d.constraints)})`;
+    lessonRow(`practice-${i}`, w, null, T(d.title), description,
       { id: `btn-practice-${d.id}`, text: T("Deal"), name: `${T("Deal")}: ${T(d.title)}`, style: "btn-primary", act: () => startPractice(d) });
   });
+}
+function numberedScreen(w: number): void {
+  const label = T("Deal number");
+  app.numberedInput = ui.id("numbered-deal-input").textField(label, app.numberedInput, { maxChars: 8, width: Math.min(w, 240) });
+  const input = app.numberedInput.trim();
+  const number = Number(input);
+  const valid = /^[0-9]+$/.test(input) && Rules.numberedSeed(number) != null;
+  const solved = valid && platform.save().numberedWins[number] === true;
+  const play = (): void => { if (valid) startNumbered(number); };
+  if (ui.submitted(label) && fresh()) later(play);
+  para(T("Choose a number from 1 to {max}.", { max: Rules.NUMBERED_DEAL_MAX }), w);
+  if (solved) para(T("Solved"), w, "dim", "numbered-deal-solved");
+  flow("numbered-actions", [
+    { id: "btn-numbered-prev", text: "−", name: T("Previous deal"), disabled: valid && number === 1,
+      act: () => { app.numberedInput = String(valid ? Math.max(1, number - 1) : 1); } },
+    { id: "btn-numbered-next", text: "+", name: T("Next deal"), disabled: valid && number === Rules.NUMBERED_DEAL_MAX,
+      act: () => { app.numberedInput = String(valid ? Math.min(Rules.NUMBERED_DEAL_MAX, number + 1) : 1); } },
+    { id: "btn-numbered-play", text: solved ? T("Replay") : T("Deal"), style: "btn-primary", act: play, disabled: !valid },
+  ], w, 10, "start");
 }
 function challengeScreen(w: number): void {
   para(T("Constrained deals. Your score goes to the challenge boards."), w);
@@ -566,10 +647,84 @@ function challengeScreen(w: number): void {
 }
 function dailyScreen(w: number): void {
   const d = top()?.daily ?? dailyInfo();
+  const today = dailyInfo().date;
   para(T("Deal {date} · seed {seed} · standard rules · par {moves} moves.", { date: d.date, seed: d.seed, moves: d.par.moves }), w);
   para(platform.clockSynced() ? T("Clock synchronized with StarHermit.") : T("Using this device’s clock for the daily boundary."), w);
-  para(T("One result per day counts for your streak. Ranked."), w);
-  button({ id: "btn-play-daily", text: T("Play today’s deal"), style: "btn-primary", act: () => startDaily(d) });
+  para(d.date === today ? T("One result per day counts for your streak. Ranked.") : T("Past deals are unranked and do not count toward your streak."), w);
+  flow("daily-choices", [
+    { id: "btn-play-daily", text: d.date === today ? T("Play today’s deal") : T("Play this deal"), style: "btn-primary", act: () => startDaily(d) },
+    { id: "btn-daily-calendar", text: T("Daily calendar"), act: () => openScreen({ name: "daily-calendar", daily: d }) },
+  ], w, 8, "start");
+  heading("group-h3", T("Daily tasks"), w);
+  para(T("Each task is a separate deal."), w, "dim-small");
+  const done = platform.save().dailyTasks;
+  for (const task of Content.dailyTasks(d)) {
+    const label = dailyTaskLabel(task);
+    ui.column(`${task.id}-entry`, () => {
+      button({ id: task.id, text: done[task.id] ? `✓ ${label}` : label, act: () => startDailyTask(task) }, w);
+      if (task.kind === "two-cells") para(T("Only two cells are open. Plan further ahead."), w, "dim-small");
+      if (task.kind === "no-collect") para(T("No auto-collect. Every card by hand."), w, "dim-small");
+      if (task.kind === "no-undo") para(T("Undo is disabled for this task."), w, "dim-small");
+    }, { width: w, spacing: 4 });
+  }
+}
+function dailyCalendar(screen: Screen, w: number): void {
+  const today = dailyInfo().date;
+  const selected = screen.daily?.date ?? today;
+  const month = screen.dailyMonth ?? selected.slice(0, 7);
+  const first = new Date(`${month}-01T00:00:00Z`);
+  const offset = (first.getUTCDay() + 6) % 7;
+  const monthAfter = new Date(first);
+  monthAfter.setUTCMonth(first.getUTCMonth() + 1);
+  const days = new Date(monthAfter.getTime() - 86400000).getUTCDate();
+  const changeMonth = (delta: number): void => {
+    const next = new Date(first);
+    next.setUTCMonth(first.getUTCMonth() + delta);
+    screen.dailyMonth = next.toISOString().slice(0, 7);
+  };
+  const gap = 4;
+  const size = Math.min(54, (w - 6 * gap) / 7);
+  const save = platform.save();
+  flow("calendar-nav", [
+    { id: "calendar-prev", text: T("Previous month"), act: () => changeMonth(-1) },
+    { id: "calendar-next", text: T("Next month"), disabled: month >= today.slice(0, 7), act: () => changeMonth(1) },
+  ], w, 12, "start");
+  para(month, w, "strong", "calendar-month");
+  const cleared = T("Deal or task cleared");
+  para(`✓ ${cleared}`, w, "dim-small", "calendar-legend");
+  const weekdays = T("Mon|Tue|Wed|Thu|Fri|Sat|Sun").split("|");
+  ui.row("calendar-weekdays", () => {
+    for (const [i, day] of weekdays.entries()) {
+      ui.column(`calendar-weekday-${i}`, () => para(day, size, "dim-small"), { width: size, align: "center" });
+    }
+  }, { spacing: gap, width: w });
+  for (let week = 0; week < Math.ceil((offset + days) / 7); week++) {
+    ui.row(`calendar-week-${week}`, () => {
+      for (let weekday = 0; weekday < 7; weekday++) {
+        const n = week * 7 + weekday - offset + 1;
+        if (n < 1 || n > days) {
+          ui.column(`calendar-blank-${week}-${weekday}`, () => {}, { width: size });
+          continue;
+        }
+        const iso = `${month}-${String(n).padStart(2, "0")}`;
+        const day = Content.dailyInfo(new Date(`${iso}T00:00:00Z`));
+        const completed = save.dailies[iso]?.won || Content.dailyTasks(day).some(task => save.dailyTasks[task.id]);
+        const mark = completed ? `${iso} · ${cleared}` : iso;
+        const pressed = ui.style(__l10nStyle("btn"), __l10nStyle({ width: size, minWidth: size, padding: { start: 0, end: 0 } })).id(`calendar-day-${iso}`).button(mark, {
+          selected: selected === iso, disabled: iso > today,
+          content: () => ui.row(`calendar-mark-${iso}`, () => {
+            ui.label(String(n));
+            if (completed) ui.style(__l10nStyle("status-ok")).label("✓");
+          }, { spacing: 2, align: "center" }),
+        });
+        if (pressed && fresh()) later(() => {
+          closeTop();
+          const parent = top();
+          if (parent?.name === "daily-setup") parent.daily = day;
+        });
+      }
+    }, { spacing: gap, width: w });
+  }
 }
 function chaseScreen(w: number): void {
   para(T("Enter a seed (or roll one). Everyone with the same seed plays the same deal; results go to the seed board."), w);
@@ -588,8 +743,15 @@ function chaseScreen(w: number): void {
 // ------------------------------------------------------------------ pause, confirm
 function pauseScreen(w: number): void {
   const bw = Math.min(w, 280);
+  const table = app.config?.constraints.layout ?? app.config?.constraints.build;
+  if (table && table !== "alternating") para(T(TABLE_NAMES[table]), w);
+  const shuffle = SHUFFLE_CHOICES.find(([strength]) => strength === app.config?.practiceShuffle);
+  if (shuffle) para(T(shuffle[2]), w);
+  if (app.config?.winnableOnly) para(T("Winnable deal"), w);
   button({ id: "btn-resume", text: T("Resume"), style: "btn-primary", act: () => { closeAll(); resumeGame(); } }, bw);
-  button({ id: "btn-restart-deal", text: T("Restart deal"), act: () => { closeAll(); app.phase = "active"; resumeGame(); retryDeal(); } }, bw);
+  const recovery: Btn[] = [{ id: "btn-restart-deal", text: T("Restart deal"), act: () => { closeAll(); app.phase = "active"; resumeGame(); retryDeal(true); } }];
+  if (!app.session?.lesson && !app.session?.state.constraints.noUndo) recovery.push({ id: "btn-find-solution", text: T("Find a solution"), act: findSolution });
+  flow("deal-recovery", recovery, w, 8);
   button({ id: "btn-pause-settings", text: T("Settings"), act: () => openScreen({ name: "settings" }) }, bw);
   button({ id: "btn-pause-help", text: T("Help"), act: () => openScreen({ name: "help" }) }, bw);
   button({ id: "btn-leave", text: T("Leave deal"), style: "btn-quiet", act: () => { closeAll(); leaveToTitle(); } }, bw);
@@ -600,6 +762,16 @@ function confirmScreen(kind: "restart" | "concede" | "wipe", w: number): void {
     { id: "btn-confirm-yes", text: T("Yes"), style: "btn-primary", act: () => confirmYes(kind) },
     { id: "btn-confirm-cancel", text: T("Cancel"), act: () => closeTop() },
   ], w, 10, "start");
+}
+function solutionScreen(w: number): void {
+  const state = app.solution;
+  if (state?.searching) para(T("Searching for a solution…"), w);
+  else if (state?.result) {
+    if (state.result.incomplete) para(T("The search reached its limit."), w, "dim-small");
+    button({ id: "btn-watch-solution", text: T("Watch solution"), style: "btn-primary", act: watchSolution }, Math.min(w, 280));
+    if (state.result.undo) button({ id: "btn-rewind-solution", text: T("Rewind {n} moves", { n: state.result.undo }), act: rewindSolution }, Math.min(w, 280));
+  } else para(T("No solution found."), w);
+  button({ id: "btn-back-solution", text: T("Back"), style: "btn-quiet", act: () => closeTop() });
 }
 
 // ------------------------------------------------------------------ settings
@@ -641,6 +813,7 @@ function settingsScreen(w: number): void {
     { id: "btn-options", text: T("Open Options"), act: () => __l10nOptions() },
     { id: "btn-rebind", text: T("Key bindings"), act: () => requestRebind() },
   ], w, 10, "start");
+  toggle("set-auto-hint", N("Automatic hints"), N("Offer one hint when the board has been idle."), o.autoHint, w, (on) => platform.setOption("autoHint", on));
   group("set-graphics", N("Graphics"), w, () => {
     const themes = Content.THEMES.map((t) => T(t.name));
     field("set-theme", T("Theme"), Math.max(0, Content.THEMES.findIndex((t) => t.id === o.theme)), themes, w, (i) => {
@@ -681,15 +854,23 @@ const HELP_CARDS: [string, string][] = [
   [N("Scoring"), N("Completion first, then efficiency: fewer moves and a calm clock beat haste. Invalid attempts cost a little; undos cost a little.")],
 ];
 function helpScreen(w: number): void {
+  const constraints = app.session?.state.constraints;
+  const reserveTable = constraints?.layout;
   cardGrid("help-grid", HELP_CARDS.length, w, 220, 13, (i, cw) => {
     const [t, d] = HELP_CARDS[i]!;
-    ui.column(`help-${i}`, () => { heading("card-h3", T(t), cw - 30); para(T(d), cw - 30, "text-small"); }, { style: "mode-card", width: cw, spacing: 6 });
+    let text = T(d);
+    if (t === "Tableau" && constraints?.build === "same-suit") text = T("Columns build downward in the same suit.");
+    if (reserveTable && t === "Empty columns") text = T("Only a king can fill an empty column.");
+    if (reserveTable && t === "Supermoves") text = T("One free cell lets you move one extra card in a suited run.");
+    if (reserveTable === "eight-off" && t === "Cells") text = T("Eight cells, four occupied at the start.");
+    ui.column(`help-${i}`, () => { heading("card-h3", T(t), cw - 30); para(text, cw - 30, "text-small"); }, { style: "mode-card", width: cw, spacing: 6 });
   });
   const k = keysFor;
   para(T("Controls — {nav} navigate, Enter/Space select or place, {cancel} cancels, {undo} undo, {hint} hint, {auto} collect, {restart} restart (with confirmation), {camera} camera reset.", {
     nav: [k("nav_left"), k("nav_right"), k("nav_up"), k("nav_down")].join(" "), cancel: k("cancel"), undo: k("undo"),
     hint: k("hint"), auto: k("auto"), restart: k("restart"), camera: k("camera_reset"),
   }), w, "text", "help-keys");
+  para(`${k("redo")} · ${T("Redo")}`, w, "text", "help-redo");
   para(T("Pointer and touch: drag a card or run onto its target, or tap it and then tap the target; double-tap sends a card home or to a free cell."), w, "text", "help-pointer");
   button({ id: "btn-help-back", text: T("Back"), style: "btn-primary", act: () => closeTop() });
 }
@@ -717,7 +898,24 @@ function boardTable(id: string, entries: BoardEntry[], w: number): void {
   table(id, Math.min(w, 460), ["#", T("Score"), T("Deal"), T("Moves"), T("Time")], [1, 2, 4, 2, 2],
     entries.slice(0, 10).map((e, i) => [String(i + 1), String(e.score.total), e.dealId, String(e.moves), fmtTime(e.durationMs)]), [true, true, false, true, true]);
 }
+function rateLabel(rules: RateRules): string {
+  switch (rules) {
+    case "standard": return T("Standard");
+    case "three-cell": return T("{n} cells", { n: 3 });
+    case "two-cell": return T("{n} cells", { n: 2 });
+    case "bakers": return T(TABLE_NAMES["same-suit"]);
+    case "seahaven": return T(TABLE_NAMES.seahaven);
+    case "eight-off": return T(TABLE_NAMES["eight-off"]);
+  }
+}
+function rateLine(rules: RateRules): string {
+  const { played, wins } = Store.winRecord(platform.save(), rules);
+  return played ? T("Wins: {wins}/{played} · {rate}%", { wins, played, rate: Math.round(100 * wins / played) }) : T("No results yet.");
+}
 function boardsScreen(w: number): void {
+  heading("group-h3", T("Win rate"), w);
+  const rateRules: RateRules[] = ["standard", "three-cell", "two-cell", "bakers", "seahaven", "eight-off"];
+  for (const rules of rateRules) para(`${rateLabel(rules)} — ${rateLine(rules)}`, w, "text", `win-rate-${rules}`);
   if (platform.signedIn()) {
     if (hostedFor !== app.openedFrame) { hostedFor = app.openedFrame; hosted = undefined; void platform.hostedLeaderboard().then((r) => { hosted = r; }); }
     heading("group-h3", T("StarHermit leaderboard"), w);
@@ -740,6 +938,12 @@ function boardsScreen(w: number): void {
   heading("group-h3", T("Practice (casual, unvalidated)"), w);
   para(T("This board is local and unvalidated — casual only."), w, "dim-small");
   boardTable("board-practice", platform.getBoard("practice-local"), w);
+  for (const [board, table] of [["bakers-local", "same-suit"], ["seahaven-local", "seahaven"], ["eight-off-local", "eight-off"]] as const) {
+    const entries = platform.getBoard(board);
+    if (!entries.length) continue;
+    heading("group-h3", T(TABLE_NAMES[table]), w);
+    boardTable(`board-${board}`, entries, w);
+  }
   heading("group-h3", T("Achievements"), w);
   const save = platform.save();
   ui.column("ach-list", () => {
@@ -757,9 +961,14 @@ function boardsScreen(w: number): void {
 function resultsScreen(w: number, L: Layout): void {
   const r = app.results;
   if (!r) return;
+  const task = app.config?.dailyTask;
   const key = r.status === "won" ? N("Deal cleared.") : r.reason === "conceded" ? N("Deal conceded.") : r.reason === "move-limit-exceeded" ? N("Out of moves.")
     : r.reason === "time-limit-exceeded" ? N("Out of time.") : N("Deal over.");
   para(T(key), w, "results-headline", "results-headline");
+  if (task) {
+    const label = dailyTaskLabel(task);
+    para(r.status === "won" ? T("Daily task cleared: {task}", { task: label }) : label, w, "strong", "results-task");
+  }
   const rows: [string, number][] = [
     [N("Cards home"), r.score.completion], [N("Win bonus"), r.score.winBonus], [N("Move efficiency"), r.score.efficiency],
     [N("Time bonus"), r.score.timeBonus], [N("Invalid attempts"), r.score.invalidPenalty], [N("Undos"), r.score.undoPenalty],
@@ -777,7 +986,11 @@ function resultsScreen(w: number, L: Layout): void {
   }, { width: tw, spacing: 0 });
   para(r.ranked
     ? T("{moves} moves · {time} · deal {deal} · ranked", { moves: r.moves, time: fmtTime(r.elapsedMs), deal: r.dealId })
-    : T("{moves} moves · {time} · deal {deal} · unranked", { moves: r.moves, time: fmtTime(r.elapsedMs), deal: r.dealId }), w, "dim-small", "results-meta");
+    : T("{moves} moves · {time} · deal {deal} · unranked", { moves: r.moves, time: fmtTime(r.elapsedMs), deal: task?.date ?? r.dealId }), w, "dim-small", "results-meta");
+  if (r.mode !== "learn" && app.session) {
+    const rules = Store.rateRules(app.session.state.constraints);
+    para(`${rateLabel(rules)} — ${rateLine(rules)}`, w, "dim-small", "results-win-rate");
+  }
   if (r.stars) para("★".repeat(r.stars) + "☆".repeat(3 - r.stars), w, "results-stars", "results-stars");
   if (r.achievements.length) {
     heading("group-h3", T("Achievements unlocked"), w);
@@ -788,6 +1001,11 @@ function resultsScreen(w: number, L: Layout): void {
   const list: Btn[] = [];
   if (r.nextLabel) list.push({ id: "btn-results-next", text: T(r.nextLabel), style: "btn-primary", act: nextAfterResults });
   list.push({ id: "btn-results-retry", text: T("Retry"), act: retryDeal });
+  if (r.mode === "numbered") list.push({ id: "btn-numbered-browse", text: T("Numbered Deals"), act: () => { leaveToTitle(); actions.mode("numbered"); } });
+  if (task) list.push({ id: "btn-daily-tasks", text: T("Daily tasks"), act: () => {
+    leaveToTitle();
+    openScreen({ name: "daily-setup", daily: Content.dailyInfo(new Date(`${task.date}T00:00:00Z`)) });
+  } });
   list.push({ id: "btn-results-leave", text: T("Leave"), style: "btn-quiet", act: leaveToTitle });
   void L;
   flow("results-row", list, w);

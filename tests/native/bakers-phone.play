@@ -1,0 +1,28 @@
+# viewport 390x844@3
+until 600 Daily Deal
+frames 12
+touch =Modes
+until 120 Choose a mode
+frames 12
+swipe 50% 81% 50% 35% 18
+frames 18
+touch =Open Practice
+until 120 Shuffle strength
+frames 12
+touch =Baker's Game
+frames 12
+save bakers-selected
+touch =Winnable only
+frames 12
+touch =Deal: Strict
+until 300 Columns build downward in the same suit.
+frames 30
+save bakers-opening
+touch =Pause
+until 120 Baker's Game
+expect Winnable deal
+frames 12
+touch =Restart deal
+until 300 Columns build downward in the same suit.
+frames 30
+save bakers-restart

@@ -16,6 +16,56 @@ test('normalize fills an empty document', () => {
   assert.deepEqual(d.save.totals, { foundations: 0, wins: 0, played: 0 });
 });
 
+test('win rate keeps a separate record for each layout and cell count', () => {
+  const save = S.normalize({ save: { version: 1, totals: { wins: 100, played: 400 } } }).save;
+  const layouts = [
+    [{ cellsAvailable: 4 }, 'standard'], [{ cellsAvailable: 3 }, 'three-cell'],
+    [{ cellsAvailable: 2 }, 'two-cell'], [{ build: 'same-suit' }, 'bakers'],
+    [{ layout: 'seahaven', build: 'same-suit' }, 'seahaven'], [{ layout: 'eight-off' }, 'eight-off'],
+  ];
+  layouts.forEach(([constraints, rules], index) => {
+    assert.equal(S.rateRules(constraints), rules);
+    assert.deepEqual(S.winRecord(save, rules), { played: 0, wins: 0 });
+    for (let i = 0; i <= index; i++) S.recordFinishedDeal(save, 'd-table-one', rules, i === 0);
+  });
+  layouts.forEach(([, rules], index) => assert.deepEqual(S.winRecord(save, rules), { played: index + 1, wins: 1 }));
+  assert.deepEqual(save.totals, { foundations: 0, wins: 100, played: 400 });
+});
+
+test('win rate merges different devices and does not double count repeated synchronization', () => {
+  const local = S.normalize(null);
+  S.recordFinishedDeal(local.save, 'd-table-one', 'three-cell', false);
+  const remote = S.normalize(local);
+  S.recordFinishedDeal(local.save, 'd-table-one', 'three-cell', true);
+  S.recordFinishedDeal(remote.save, 'd-table-two', 'three-cell', true);
+  const merged = S.mergeData(local, remote);
+  const expected = { played: 3, wins: 2 };
+  assert.deepEqual(S.winRecord(merged.save, 'three-cell'), expected);
+  assert.deepEqual(S.winRecord(S.mergeData(merged, remote).save, 'three-cell'), expected);
+  assert.deepEqual(S.winRecord(S.mergeData(merged, local).save, 'three-cell'), expected);
+});
+
+test('numbered wins survive loading old saves and merging progress from two devices', () => {
+  const old = { save: { version: 1, journey: { first: { stars: 3 } } } };
+  const local = { save: { numberedWins: { 12: true, 45: false } } };
+  const remote = { save: { numberedWins: { 12: false, 45: true } } };
+  assert.deepEqual(S.normalize(old).save.numberedWins, {});
+  assert.deepEqual(S.mergeData(local, remote).save.numberedWins, { 12: true, 45: true });
+  assert.deepEqual(S.mergeData(old, local).save.journey, { first: { stars: 3 } });
+});
+
+test('daily task completions merge independently of daily deal scores and streak', () => {
+  const local = S.normalize(null), remote = S.normalize(null);
+  local.save.dailyTasks['daily-2026-11-30-task-no-undo'] = true;
+  remote.save.dailyTasks['daily-2026-11-30-task-clock'] = true;
+  local.save.dailyTasks['daily-2026-11-30-task-no-collect'] = false;
+  local.save.dailyStreak = { count: 3, lastDate: '2026-12-03' };
+  const merged = S.mergeData(local, remote).save;
+  assert.deepEqual(merged.dailyTasks, { 'daily-2026-11-30-task-clock': true, 'daily-2026-11-30-task-no-undo': true });
+  assert.deepEqual(merged.dailyStreak, local.save.dailyStreak);
+  assert.deepEqual(merged.dailies, {});
+});
+
 test('mergeData keeps both sides\' progress and this device\'s deal', () => {
   const a = S.normalize(null), b = S.normalize(null);
   a.save.journey['journey-01'] = { stars: 2, bestScore: 9000, bestMoves: 120, completedAt: '2026-01-02' };
@@ -73,4 +123,18 @@ test('pickOptions keeps only valid option values', () => {
     { theme: 'verdigris', colorPalette: 'tritanopia', leftHanded: true });
   assert.deepEqual(S.pickOptions({ theme: 'nope', colorPalette: 'default' }), {});
   assert.ok(S.BROWSER_KEYS.includes('volume') && S.BROWSER_KEYS.includes('ui.language'));
+  assert.equal(S.DEFAULT_OPTIONS.practiceWinnableOnly, false);
+  assert.deepEqual(S.pickOptions({ practiceWinnableOnly: true }), { practiceWinnableOnly: true });
+  assert.deepEqual(S.pickOptions({ practiceWinnableOnly: 'true' }), {});
+  assert.equal(S.DEFAULT_OPTIONS.practiceShuffle, 'medium');
+  assert.deepEqual(S.pickOptions({ practiceShuffle: 'hard' }), { practiceShuffle: 'hard' });
+  assert.deepEqual(S.pickOptions({ practiceShuffle: 'expert' }), {});
+  assert.equal(S.DEFAULT_OPTIONS.practiceBuild, 'alternating');
+  assert.deepEqual(S.pickOptions({ practiceBuild: 'same-suit' }), { practiceBuild: 'same-suit' });
+  assert.deepEqual(S.pickOptions({ practiceBuild: 'same-color' }), {});
+  assert.deepEqual(S.pickOptions({ practiceBuild: 'seahaven' }), { practiceBuild: 'seahaven' });
+  assert.deepEqual(S.pickOptions({ practiceBuild: 'eight-off' }), { practiceBuild: 'eight-off' });
+  assert.equal(S.DEFAULT_OPTIONS.autoHint, true);
+  assert.deepEqual(S.pickOptions({ autoHint: false }), { autoHint: false });
+  assert.deepEqual(S.pickOptions({ autoHint: 'false' }), {});
 });
